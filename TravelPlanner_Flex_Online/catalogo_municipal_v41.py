@@ -4,6 +4,7 @@ Shared or uncertain boundaries are omitted; these are references, not live avail
 from catalogo_ampliado import EXPANDED_PLACES
 from catalogo_mexico import NATIONAL_PLACES
 from municipios_mexico import canonical_municipality, matches
+from catalogo_oficial_v42 import official_points
 from urllib.parse import urlencode
 from collections import defaultdict
 
@@ -63,4 +64,4 @@ for row in NATIONAL_PLACES:
 
 def local_municipal_points(state,municipality,activity='Todas'):
     municipality=canonical_municipality(state,municipality)
-    return [dict(x) for x in INDEX.get((state,municipality),[]) if matches(x,activity)]
+    return [*official_points(state,municipality,activity), *[dict(x) for x in INDEX.get((state,municipality),[]) if matches(x,activity)]]
