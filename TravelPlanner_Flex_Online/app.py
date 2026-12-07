@@ -38,6 +38,8 @@ from municipios_recomendados import (
 )
 
 from municipios_mexico import STATES, ACTIVITIES, get_municipalities, valid_name, poi_query, parse_points, matches
+from municipios_mexico import municipal_ideas, canonical_municipality
+from catalogo_municipal_v41 import local_municipal_points
 from clima_v4 import forecast
 from generador_viajes_v4 import generate
 from flask import Flask, g, jsonify, request, send_from_directory, session
@@ -955,13 +957,13 @@ def _upsert_osm_lugares(items):
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id_lugar) DO NOTHING''',records)
 
 
-def _municipio_recomendaciones(estado,municipio,actividad,interes,cerca=False):
+def _municipio_recomendaciones_online(estado,municipio,actividad,interes,cerca=False,online=True):
     if estado not in DESTINOS or not valid_name(municipio):
         raise UserError('Selecciona un estado y un municipio válido.')
     if actividad not in ACTIVITIES: raise UserError('Selecciona una actividad válida.')
     if interes not in MUNICIPAL_INTERESES: interes='Todos'
     if estado!='Veracruz' or actividad not in MUNICIPAL_CATEGORIAS:
-        points,center,has_area,status = national_points(estado,municipio)
+        points,center,has_area,status = national_points(estado,municipio) if online else ([],None,False,'local')
         nearstatus=None
         if cerca and center:
             raw,nearstatus=_get_osm('v4:near:'+estado+':'+municipio,poi_query(estado,coords=center))
@@ -994,7 +996,7 @@ def _municipio_recomendaciones(estado,municipio,actividad,interes,cerca=False):
             item['puntaje']=item['puntaje'] - item['desglose'][2]['puntos'] + affinity
             item['desglose'][2]['puntos']=affinity
             item['desglose'][2]['criterio']='Interés seleccionado'
-    raw,status = _get_osm('ver:limite:'+municipio,overpass_query(municipio))
+    raw,status = _get_osm('ver:limite:'+municipio,overpass_query(municipio)) if online else (None,'local')
     found,center,has_area=extract_osm(raw,municipio) if raw else ([],None,False)
     # Nunca describir puntos cerca como dentro del municipio.
     nearby=[];nearstatus=None
@@ -1043,6 +1045,25 @@ def _municipio_recomendaciones(estado,municipio,actividad,interes,cerca=False):
         'aviso':'Coincidencia 0–100, NO número de visitas, calidad, precio ni reseñas. OSM es una fuente colaborativa incompleta. Los lugares cercanos pueden pertenecer a otro municipio.'
     }
 
+def _municipio_recomendaciones(estado,municipio,actividad,interes,cerca=False,online=True):
+    municipio=canonical_municipality(estado,municipio)
+    if not municipio or actividad not in ACTIVITIES:
+        raise UserError('Selecciona un estado, municipio y actividad del catálogo.')
+    result=_municipio_recomendaciones_online(estado,municipio,actividad,interes,cerca,online)
+    records={normalizar_mun(x['nombre']):x for x in result['lugares']}
+    for x in local_municipal_points(estado,municipio,actividad):
+        if normalizar_mun(x['nombre']) in records: continue
+        x['puntaje'],x['desglose']=puntuar_osm(x,'Todas',interes)
+        # Municipal reference, not a checked boundary. Keep the location and source distinction visible.
+        x['desglose'][1].update(criterio='Municipio de referencia (ubicación por confirmar)',puntos=18)
+        x['puntaje']=sum(b['puntos'] for b in x['desglose'])
+        x.update(motivo='Ficha del catálogo anterior vinculada al municipio de referencia.',acceso='Verifica ubicación exacta, acceso, horarios y tarifas.',subactividades=x['etiquetas'],tipo_precio='Consultar tarifa')
+        records[normalizar_mun(x['nombre'])]=x
+    places=sorted(records.values(),key=lambda x:(-x['puntaje'],x['nombre']))
+    result.update(lugares=places[:75],total=len(places),ideas=municipal_ideas(estado,municipio,actividad),catalogo_local=True)
+    return result
+
+
 def national_points(state,municipality=''):
     coords=DESTINOS[state]
     raw,status=_get_osm('v4:poi:'+state+':'+municipality,poi_query(state,municipality or None,coords))
@@ -1064,6 +1085,7 @@ def auto_trip(p):
     mode=p.get('medio','autobus')
     if mode not in ('autobus','avion','auto'):raise UserError('Medio de transporte inválido.')
     points,center,area,status=national_points(state,mun)
+    if mun: points.extend(local_municipal_points(state,mun))
     # Catalog fallback stays geographically bounded, never claims a municipality from state alone.
     with connect() as db:
         catalog=rows(db,'SELECT * FROM lugar WHERE ciudad=?',(state,))
@@ -1078,7 +1100,7 @@ def auto_trip(p):
         elif haversine(*DESTINOS[state],x['lat'],x['lon'])>25:continue
         x['etiquetas']=str(x.get('etiquetas','')).split(';');points.append(x)
     if not center and points:
-        center=DESTINOS[state] if mun and normalizar_mun(mun)==normalizar_mun(STATES[state][2]) else (points[0]['lat'],points[0]['lon'])
+        center=DESTINOS[state] if mun and normalizar_mun(mun)==normalizar_mun(STATES[state][2]) else next(((x['lat'],x['lon']) for x in points if x.get('lat') is not None and x.get('lon') is not None),None)
     _upsert_osm_lugares([x for x in points if str(x['id_lugar']).startswith('osm_')])
     origin_city=str(p.get('origen_ciudad','')).strip()[:100]
     p={**p,'municipio':mun,'origen':(origin_city+', ' if origin_city else '')+origin_state,'origin_coords':DESTINOS[origin_state],'medio':mode,'num_viajeros':count,'integrantes':[x.strip() for x in raw_names]}
@@ -1117,7 +1139,7 @@ def api_router(subpath):
         actividad = qs.get('actividad', 'Naturaleza')[:50]
         interes = qs.get('interes', 'Todos')[:70]
         cerca = qs.get('cerca', '0') == '1'
-        return jsonify(_municipio_recomendaciones(estado,municipio,actividad,interes,cerca))
+        return jsonify(_municipio_recomendaciones(estado,municipio,actividad,interes,cerca,qs.get('en_linea','1')=='1'))
 
     if path == '/api/experiencias' and method == 'GET':
         # Catálogo de referencia, sin afirmar que existe disponibilidad en vivo.
