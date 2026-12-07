@@ -37,8 +37,11 @@ from municipios_recomendados import (
     lugares_para_sembrar, recomendar
 )
 
+from municipios_mexico import STATES, ACTIVITIES, get_municipalities, valid_name, poi_query, parse_points, matches
+from clima_v4 import forecast
+from generador_viajes_v4 import generate
 from flask import Flask, g, jsonify, request, send_from_directory, session
-from planificador_v3 import create_plan_schema, ensure_trip_plan, reconcile_trip_plan, cancel_trip_participant, set_ticket_link, register_planner
+from planificador_v3 import create_plan_schema, ensure_trip_plan, reconcile_trip_plan, cancel_trip_participant, set_ticket_link, register_planner, calculated_plan
 from restaurantes_v31 import register_restaurants
 from municipios_destacados_v32 import filas_para_catalogo, recomendaciones as recomendar_destacados
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -245,7 +248,7 @@ PK_MAP = {
  'usuario':'id_usuario','viaje':'id_viaje','hospedaje':'id_hospedaje','transporte':'id_transporte',
  'itinerario':'id_itinerario','actividad':'id_actividad','presupuesto':'id_presupuesto',
  'presupuesto_categoria':'id_pc','viajero':'id_viajero','gasto':'id_gasto','preferencia':'id_preferencia',
- 'voto':'id_voto','alternativa_actividad':'id_alternativa','escenario_viaje':'id_escenario'
+ 'plan_concepto':'id_concepto','plan_vinculo':'id_vinculo','voto':'id_voto','alternativa_actividad':'id_alternativa','escenario_viaje':'id_escenario'
 }
 
 ENTITY = {
@@ -942,7 +945,7 @@ def _upsert_osm_lugares(items):
     if not items:return
     records=[]
     for item in items:
-        records.append((item['id_lugar'],'Veracruz',item['nombre'],item['categoria'],
+        records.append((item['id_lugar'],item.get('estado','Veracruz'),item['nombre'],item['categoria'],
             (';'.join(item.get('etiquetas') or []) + ';Origen OSM'),
             item['lat'],item['lon'],PHOTO_PLACEHOLDER,0,90,0,item['descripcion'],
             'Contribuidores de OpenStreetMap','ODbL 1.0',item['fuente']))
@@ -953,14 +956,29 @@ def _upsert_osm_lugares(items):
 
 
 def _municipio_recomendaciones(estado,municipio,actividad,interes,cerca=False):
-    if estado!='Veracruz':
-        raise UserError('La cobertura de municipios está disponible primero para Veracruz.')
-    if municipio not in VERACRUZ_MUNICIPIOS:
-        raise UserError('Selecciona un municipio válido de Veracruz.')
-    if actividad not in MUNICIPAL_CATEGORIAS:
-        raise UserError('Selecciona una actividad válida.')
-    if interes not in MUNICIPAL_INTERESES:
-        interes='Todos'
+    if estado not in DESTINOS or not valid_name(municipio):
+        raise UserError('Selecciona un estado y un municipio válido.')
+    if actividad not in ACTIVITIES: raise UserError('Selecciona una actividad válida.')
+    if interes not in MUNICIPAL_INTERESES: interes='Todos'
+    if estado!='Veracruz' or actividad not in MUNICIPAL_CATEGORIAS:
+        points,center,has_area,status = national_points(estado,municipio)
+        nearstatus=None
+        if cerca and center:
+            raw,nearstatus=_get_osm('v4:near:'+estado+':'+municipio,poi_query(estado,coords=center))
+            extra,_,_=parse_points(raw,estado,coords=center)
+            known={x['id_lugar'] for x in points};points += [x for x in extra if x['id_lugar'] not in known]
+        selected=[]
+        for item in points:
+            if not matches(item,actividad):continue
+            item['puntaje'],item['desglose']=puntuar_osm(item,'Todas',interes)
+            item['motivo']='Coincide con la categoría solicitada; verifica acceso y servicios.'
+            item['acceso']='Consulta horarios, precios, permisos y disponibilidad con el proveedor.'
+            item['subactividades']=item['etiquetas'];item['imagen']=PHOTO_PLACEHOLDER;item['tipo_precio']='Consultar tarifa'
+            selected.append(item)
+        _upsert_osm_lugares(selected)
+        selected.sort(key=lambda x:(-x['puntaje'],x['nombre']))
+        return {'lugares':selected[:75],'total':len(selected),'estado':estado,'municipio':municipio,'estado_consulta':status,'estado_cercania':nearstatus,'limite_municipal_encontrado':has_area,'centro_referencia':center,'aviso':'Datos de OSM; no son reservas, precios ni reseñas.'}
+    if municipio not in VERACRUZ_MUNICIPIOS: raise UserError('Selecciona un municipio de Veracruz.')
 
     # Conservar los 8 sitios verificados del piloto Catemaco.
     curated = recomendar(estado,municipio,'Naturaleza','Todas') if municipio=='Catemaco' and actividad in ('Naturaleza','Todas') else []
@@ -1025,12 +1043,70 @@ def _municipio_recomendaciones(estado,municipio,actividad,interes,cerca=False):
         'aviso':'Coincidencia 0–100, NO número de visitas, calidad, precio ni reseñas. OSM es una fuente colaborativa incompleta. Los lugares cercanos pueden pertenecer a otro municipio.'
     }
 
+def national_points(state,municipality=''):
+    coords=DESTINOS[state]
+    raw,status=_get_osm('v4:poi:'+state+':'+municipality,poi_query(state,municipality or None,coords))
+    points,center,area=parse_points(raw,state,municipality,coords if not municipality else None)
+    return points,center,area,status
+
+
+def auto_trip(p):
+    required(p,['nombre','destino','fecha_inicio','fecha_fin','origen_estado'])
+    state=p['destino']; origin_state=p['origen_estado']; mun=str(p.get('municipio','')).strip()
+    if state not in DESTINOS or origin_state not in DESTINOS:raise UserError('Estado inválido.')
+    if mun and not valid_name(mun):raise UserError('Municipio inválido.')
+    try: count=int(p.get('num_viajeros',1))
+    except (TypeError,ValueError):raise UserError('Número de viajeros inválido.')
+    start=date_value(p['fecha_inicio']);end=date_value(p['fecha_fin'])
+    if not 1<=count<=100 or not 0<=(end-start).days<60:raise UserError('Viaje de 1–60 días y 1–100 viajeros.')
+    raw_names=p.get('integrantes',[])
+    if not isinstance(raw_names,list) or len(raw_names)>count or any(not isinstance(x,str) or not x.strip() or len(x)>100 for x in raw_names):raise UserError('Revisa los nombres de integrantes.')
+    mode=p.get('medio','autobus')
+    if mode not in ('autobus','avion','auto'):raise UserError('Medio de transporte inválido.')
+    points,center,area,status=national_points(state,mun)
+    # Catalog fallback stays geographically bounded, never claims a municipality from state alone.
+    with connect() as db:
+        catalog=rows(db,'SELECT * FROM lugar WHERE ciudad=?',(state,))
+    from municipios_veracruz import haversine
+    for x in catalog:
+        if x.get('lat') is None or x.get('lon') is None or str(x['id_lugar']).startswith('osm_'):continue
+        if mun:
+            exact=any(normalizar_mun(tag.strip())==normalizar_mun('Municipio '+mun) for tag in str(x.get('etiquetas','')).split(';'))
+            if not exact:
+                # Reference municipality may include nearby catalog sites, never an exact boundary claim.
+                if normalizar_mun(mun)!=normalizar_mun(STATES[state][2]) or haversine(*DESTINOS[state],x['lat'],x['lon'])>12:continue
+        elif haversine(*DESTINOS[state],x['lat'],x['lon'])>25:continue
+        x['etiquetas']=str(x.get('etiquetas','')).split(';');points.append(x)
+    if not center and points:
+        center=DESTINOS[state] if mun and normalizar_mun(mun)==normalizar_mun(STATES[state][2]) else (points[0]['lat'],points[0]['lon'])
+    _upsert_osm_lugares([x for x in points if str(x['id_lugar']).startswith('osm_')])
+    origin_city=str(p.get('origen_ciudad','')).strip()[:100]
+    p={**p,'municipio':mun,'origen':(origin_city+', ' if origin_city else '')+origin_state,'origin_coords':DESTINOS[origin_state],'medio':mode,'num_viajeros':count,'integrantes':[x.strip() for x in raw_names]}
+    # Persist the approximate forecast reference without a schema migration.
+    ref = {'estado':state,'municipio':mun,'coords':list(center) if center else None}
+    p['notas']='[TP4:'+json.dumps(ref,ensure_ascii=False,separators=(',',':'))+']\n'+str(p.get('notas',''))[:2000]
+    with connect() as db:
+        tid=create_trip(db,p)
+        info=generate(db,tid,p,points,center,rows)
+        total=calculated_plan(db,trip(db,tid),rows)['total_recomendado']
+        db.execute('UPDATE presupuesto SET monto_total=? WHERE id_viaje=?',(total,tid))
+    return {'id_viaje':tid,'fuentes':info,'estado_consulta':status,'aviso':'Borrador editable. Tarifas y horarios orientativos; revisa los campos pendientes.'}
+
+
 @app.route('/api/<path:subpath>', methods=['GET','POST','PUT','DELETE'])
 def api_router(subpath):
     path = '/api/' + subpath
     method = request.method
     qs = request.args
     p = request.get_json(silent=True) or {}
+
+    if path == '/api/municipios-mexico' and method == 'GET':
+        state=qs.get('estado','Veracruz')
+        if state not in STATES: raise UserError('Estado inválido.')
+        names,source=get_municipalities(state,_read_cache,_write_cache)
+        return jsonify({'estado':state,'municipios':names,'fuente':source,'completo':source!='parcial'})
+    if path == '/api/viajes/automatico' and method == 'POST':
+        return jsonify(auto_trip(p)),201
 
     if path == '/api/municipios-veracruz' and method == 'GET':
         return jsonify({'estados':['Veracruz'], 'municipios':{'Veracruz':list(VERACRUZ_MUNICIPIOS)}, 'actividades':list(MUNICIPAL_CATEGORIAS), 'intereses':list(MUNICIPAL_INTERESES), 'total_municipios':len(VERACRUZ_MUNICIPIOS)})
@@ -1080,6 +1156,14 @@ def api_router(subpath):
         return jsonify({'viajes': alltrips})
 
     if path == '/api/viajes' and method == 'POST':
+        # Optional municipality for manual drafts; preserve dates and explicit reference.
+        municipality=str(p.get('municipio','')).strip()
+        if municipality:
+            state=p.get('destino')
+            if state not in DESTINOS or not valid_name(municipality):raise UserError('Estado o municipio inválido.')
+            _,center,_,_=national_points(state,municipality)
+            ref={'estado':state,'municipio':municipality,'coords':list(center) if center else None}
+            p['notas']='[TP4:'+json.dumps(ref,ensure_ascii=False,separators=(',',':'))+']\n'+str(p.get('notas',''))[:2000]
         with connect() as db: tid = create_trip(db, p)
         return jsonify({'id_viaje': tid}), 201
 
@@ -1141,6 +1225,8 @@ def api_router(subpath):
                 return jsonify({'ok': True})
             if len(bits) == 3 and method == 'PUT':
                 old = trip(db, vid); merged = {**old, **p}
+                if (old.get('notas') or '').startswith('[TP4:') and ']\n' in old['notas'] and 'notas' in p and not str(p['notas']).startswith('[TP4:') and old['destino']==merged['destino']:
+                    merged['notas']=old['notas'].split(']\n',1)[0]+']\n'+str(p['notas'])
                 required(merged, ['nombre','destino','fecha_inicio','fecha_fin'])
                 if merged['destino'] not in DESTINOS: raise UserError('Destino no disponible.')
                 if date_value(merged['fecha_fin']) < date_value(merged['fecha_inicio']): raise UserError('Fechas invertidas.')
@@ -1229,15 +1315,20 @@ def api_router(subpath):
         return jsonify({'version':'3.3','fecha_exportacion':now(),'datos':content})
 
     if path == '/api/clima' and method == 'GET':
-        city = qs.get('ciudad','')
-        if city not in DESTINOS: raise UserError('Ciudad no disponible.')
-        lat,lon = DESTINOS[city]
-        uri = f'https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&daily=precipitation_probability_max,temperature_2m_max&timezone=America%2FMexico_City&forecast_days=7'
-        try:
-            with urlopen(uri, timeout=4) as response: forecast=json.load(response)
-            return jsonify({'fuente':'Open-Meteo','clima':forecast['daily'],'es_pronostico_real':True,'nota':'Pronóstico a corto plazo; no corresponde a viajes fuera del período consultado.'})
-        except Exception:
-            return jsonify({'fuente':'sin conexion','clima':None,'es_pronostico_real':False,'nota':'No se pudo consultar el pronóstico; Plan B manual sigue disponible.'})
+        tid=qs.get('viaje','')
+        if not tid.isdigit():raise UserError('Selecciona un viaje para consultar su clima.')
+        with connect() as db:t=trip(db,int(tid))
+        state=t['destino'];lat,lon=DESTINOS[state];label='Punto de referencia de '+state
+        notes=t.get('notas') or ''
+        if notes.startswith('[TP4:'):
+            try:
+                ref=json.loads(notes.split(']\n',1)[0][5:]); coords=ref.get('coords')
+                if ref.get('estado')==state and coords and len(coords)==2 and all(isinstance(x,(float,int)) for x in coords) and 14<=coords[0]<=33 and -119<=coords[1]<=-86:
+                    lat,lon=coords;label='Punto aproximado de '+(ref.get('municipio') or 'la zona de referencia')+', '+state
+                elif ref.get('municipio') and ref.get('estado')==state:
+                    return jsonify({'clima':None,'nota':'No hay coordenadas verificables para el municipio seleccionado. No se muestra el clima de otro lugar.','ubicacion':ref['municipio']+', '+state})
+            except (ValueError,TypeError,KeyError):pass
+        return jsonify(forecast(lat,lon,t['fecha_inicio'],t['fecha_fin'],label))
 
     if len(bits) >= 2 and bits[0] == 'api' and bits[1] in ENTITY:
         table = bits[1]; sqltable, pk, allowed = ENTITY[table]
@@ -1261,7 +1352,12 @@ def api_router(subpath):
             with connect() as db:
                 trip_for_child(db, table, pk, rid)
                 if method == 'DELETE':
-                    if table=='transporte':db.execute("DELETE FROM plan_vinculo WHERE tipo='transporte' AND id_registro=?",(rid,))
+                    if table=='transporte':
+                        # Generated linked ticket is only a draft; deleting it removes the matching plan line too.
+                        linked=row(db,"SELECT p.id_concepto,p.nota FROM plan_vinculo v JOIN plan_concepto p ON p.id_concepto=v.id_concepto WHERE v.tipo='transporte' AND v.id_registro=?",(rid,))
+                        if linked and 'horario propuesto, no boleto comprado' in (linked['nota'] or ''):
+                            db.execute('DELETE FROM plan_concepto WHERE id_concepto=?',(linked['id_concepto'],))
+                        db.execute("DELETE FROM plan_vinculo WHERE tipo='transporte' AND id_registro=?",(rid,))
                     db.execute(f'DELETE FROM {sqltable} WHERE {pk}=?', (rid,))
                     return jsonify({'ok':True})
                 orig=row(db, f'SELECT * FROM {sqltable} WHERE {pk}=?', (rid,))
