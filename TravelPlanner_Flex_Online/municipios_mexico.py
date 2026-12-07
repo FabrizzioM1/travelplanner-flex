@@ -12,7 +12,7 @@ STATES = dict(zip([
 ['Aguascalientes','Tijuana','Los Cabos','Campeche','Saltillo','Colima','Tuxtla Gutiérrez','Chihuahua','Cuauhtémoc','Durango','Guanajuato','Acapulco de Juárez','Pachuca de Soto','Guadalajara','Toluca','Morelia','Cuernavaca','Tepic','Monterrey','Oaxaca de Juárez','Puebla','Querétaro','Benito Juárez','San Luis Potosí','Culiacán','Hermosillo','Centro','Victoria','Tlaxcala','Veracruz','Mérida','Zacatecas'])))
 # Activity-specific searches only claim a match if OSM tags/name indicate it.
 ACTIVITIES = ('Todas','Naturaleza','Cultura','Gastronomía','Hoteles','Pescar','Senderismo','Bucear','Kayak','Acampar','Playas','Compras','Museos','Artesanías','Fotografía','Ciclismo')
-INTEREST_TAGS = {'Pescar':('fishing','pesca'), 'Senderismo':('hiking','sender','trail'), 'Bucear':('diving','buceo','scuba'), 'Kayak':('kayak','canoe'), 'Acampar':('camp_site','camping','campamento'), 'Playas':('beach','playa'), 'Compras':('marketplace','mall','mercado','shopping','supermarket'), 'Museos':('museum','museo'), 'Artesanías':('craft','artesan'), 'Fotografía':('viewpoint','mirador','paisaje'), 'Ciclismo':('cycling','bicycle','ciclismo')}
+INTEREST_TAGS = {'Pescar':('fishing','pesca'), 'Senderismo':('hiking','sender','trail'), 'Bucear':('diving','buceo','scuba'), 'Kayak':('kayak','canoe'), 'Acampar':('camp_site','camping','campamento'), 'Playas':('beach','playa'), 'Compras':('marketplace','mall','mercado','shopping','supermarket'), 'Museos':('museum','museo'), 'Artesanías':('craft','artesan'), 'Fotografía':('viewpoint','mirador','paisaje','fotograf'), 'Ciclismo':('cycling','bicycle','ciclismo')}
 
 MUNICIPAL_CATALOG = json.loads(Path(__file__).with_name('municipios_catalogo.json').read_text(encoding='utf-8'))
 assert set(MUNICIPAL_CATALOG)==set(STATES)
@@ -20,8 +20,10 @@ assert set(MUNICIPAL_CATALOG)==set(STATES)
 def get_municipalities(state, read_cache=None, write_cache=None):
     return list(MUNICIPAL_CATALOG[state]), 'local'
 
+_MUNICIPAL_INDEX={state:{norm(name):name for name in names} for state,names in MUNICIPAL_CATALOG.items()}
+
 def canonical_municipality(state, municipality):
-    return next((name for name in MUNICIPAL_CATALOG.get(state,[]) if norm(name)==norm(municipality)), None)
+    return _MUNICIPAL_INDEX.get(state,{}).get(norm(municipality))
 
 IDEAS = {
     'Cultura': ('Recorrido por el centro de la localidad','plaza principal, patrimonio y espacios culturales'),
@@ -63,7 +65,7 @@ def poi_query(state, municipality=None, coords=None):
     else:
         lat,lon=map(float,coords)
         prefix='';scope=f'around:15000,{lat:.5f},{lon:.5f}'
-    filters=['["tourism"~"^(attraction|museum|viewpoint|gallery|zoo|picnic_site|hotel|hostel|guest_house|camp_site)$"]','["natural"~"^(beach|waterfall|peak|cave_entrance|water|spring)$"]','["leisure"~"^(park|garden|nature_reserve|fishing)$"]','["amenity"~"^(restaurant|cafe|fast_food|marketplace|arts_centre)$"]','["historic"]','["sport"~"fishing|scuba_diving|canoe|hiking|cycling"]','["shop"~"^(mall|supermarket|craft|gift)$"]']
+    filters=['["tourism"~"^(attraction|museum|viewpoint|gallery|zoo|picnic_site|hotel|hostel|guest_house|camp_site)$"]','["natural"~"^(beach|waterfall|peak|cave_entrance|water|spring)$"]','["leisure"~"^(park|garden|nature_reserve|fishing)$"]','["amenity"~"^(restaurant|cafe|fast_food|marketplace|arts_centre|place_of_worship|library)$"]','["historic"]','["place"="square"]','["sport"~"fishing|scuba_diving|canoe|hiking|cycling"]','["shop"~"^(mall|supermarket|craft|gift)$"]']
     return '[out:json][timeout:16];'+prefix+'('+''.join(f'nwr({scope})["name"]{f};' for f in filters)+');out center 160;'
 
 def parse_points(raw,state,municipality='',coords=None):
@@ -78,16 +80,16 @@ def parse_points(raw,state,municipality='',coords=None):
         t=e.get('tags') or {}; name=str(t.get('name','')).strip(); pos=e.get('center',e)
         lat,lon=pos.get('lat'),pos.get('lon')
         if not name or lat is None or lon is None or t.get('boundary')=='administrative': continue
-        if not any(t.get(k) for k in ('tourism','natural','leisure','amenity','historic','sport','shop')):continue
+        if not any(t.get(k) for k in ('tourism','natural','leisure','amenity','historic','sport','shop','place')):continue
         key=(norm(name),round(lat,3),round(lon,3))
         if key in seen:continue
         seen.add(key)
         if t.get('tourism') in ('hotel','hostel','guest_house'):cat='Hoteles'
         elif t.get('amenity') in ('restaurant','cafe','fast_food','marketplace'):cat='Gastronomía'
-        elif t.get('historic') or t.get('tourism') in ('museum','gallery') or t.get('amenity')=='arts_centre':cat='Cultura'
+        elif t.get('historic') or t.get('tourism') in ('museum','gallery') or t.get('amenity') in ('arts_centre','place_of_worship','library') or t.get('place')=='square':cat='Cultura'
         elif t.get('shop'):cat='Compras'
         else:cat='Naturaleza'
-        tags=[str(t[k]) for k in ('tourism','natural','leisure','amenity','historic','sport','shop') if t.get(k)]
+        tags=[str(t[k]) for k in ('tourism','natural','leisure','amenity','historic','sport','shop','place') if t.get(k)]
         result.append(dict(id_lugar=f'osm_{e["type"]}_{e["id"]}',nombre=name,estado=state,municipio=municipality,categoria=cat,actividad=cat,lat=lat,lon=lon,descripcion=t.get('description') or 'Punto registrado en OpenStreetMap. Verifica horarios, servicios y acceso.',etiquetas=tags,tipo_fuente='OpenStreetMap: colaborativo, sin verificación turística',fuente=f'https://www.openstreetmap.org/{e["type"]}/{e["id"]}',informacion={'horario':t.get('opening_hours'),'web':t.get('website'),'telefono':t.get('phone')},cerca=not bool(municipality),distancia_km=None))
     return result,center,bool(boundary)
 
