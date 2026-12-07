@@ -287,3 +287,6 @@ body{background:#f5f8f8}
 .v342-delete-trip{display:inline-flex;align-items:center;justify-content:center;padding:9px 10px;border:1px solid transparent;border-radius:10px;background:transparent;color:#9c4b49;font-size:12px;font-weight:650;cursor:pointer;line-height:1.3}
 .v342-delete-trip:hover{background:#fff1ef;border-color:#f2d3cd;color:#8b302c}
 .v342-delete-trip:focus-visible{outline:3px solid #c95e55;outline-offset:2px}
+
+/* 4.0: manual/automatic choices */
+.v4-choices{display:flex;gap:12px;flex-wrap:wrap;margin-top:18px}.v4-choices .btn{white-space:normal}.v4-info{background:#e7f5f2;color:#205b54;border-radius:12px;padding:14px;margin:12px 0;font-size:.9rem}.v3-cost-line{flex-wrap:wrap}@media(max-width:620px){.v4-choices{display:grid;grid-template-columns:1fr}.v4-choices .btn{width:100%}}
