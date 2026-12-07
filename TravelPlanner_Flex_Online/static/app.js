@@ -1,7 +1,7 @@
 /* TravelPlanner Flex — interfaz sin dependencias externas. JS para la vista; Python para datos. */
 'use strict';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const state={tab:'inicio',trips:[],tripId:null,detail:null,catalog:[],destinations:[],filter:'Todos',city:'Veracruz',exploreDestination:null,exploreMode:'lugares',catalogSearch:'',transportOrigin:'',photoRequests:{},draft:null,pendingPlaceId:null,pendingRecommendation:null,authed:false,modal:null,voter:null,weather:null,csrf:null,gallery:null,experiences:[],experienceMode:'Pescar',experienceRegion:'Veracruz',experienceZone:'Todas',experienceType:'Todas',experienceLevel:'Todos',experiencePhotoIndex:0,experienceDetail:null,municipioEstado:'Veracruz',municipioNombre:'Catemaco',municipioActividad:'Naturaleza',municipioInteres:'Todos',municipioOrden:'puntaje',municipioResultados:[],municipioCargando:false,municipioCargado:false,municipioInfo:null,municipioExplicacion:null,municipioNombres:[],municipioFiltroCerca:false,municipioCatalogoCargado:false};
+const state={tab:'inicio',trips:[],tripId:null,detail:null,catalog:[],destinations:[],filter:'Todos',city:'Veracruz',exploreDestination:null,exploreMode:'lugares',catalogSearch:'',transportOrigin:'',photoRequests:{},draft:null,pendingPlaceId:null,pendingRecommendation:null,authed:false,modal:null,voter:null,weather:null,csrf:null,gallery:null,experiences:[],experienceMode:'Pescar',experienceRegion:'Veracruz',experienceZone:'Todas',experienceType:'Todas',experienceLevel:'Todos',experiencePhotoIndex:0,experienceDetail:null,municipioEstado:'Veracruz',municipioNombre:'Catemaco',municipioActividad:'Todas',municipioInteres:'Todos',municipioOrden:'puntaje',municipioResultados:[],municipioCargando:false,municipioCargado:false,municipioInfo:null,municipioExplicacion:null,municipioNombres:[],municipioFiltroCerca:false,municipioCatalogoCargado:false};
 const money=n=>new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN',maximumFractionDigits:0}).format(Number(n)||0);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const dateES=s=>{if(!s)return 'Sin fecha';const [y,m,d]=String(s).slice(0,10).split('-');return `${d}/${m}/${y}`};
@@ -153,12 +153,12 @@ function experiences(){
  const filtered=all.filter(e=>(state.experienceZone==='Todas'||e.zona===state.experienceZone)&&
     (state.experienceType==='Todas'||e.modalidad===state.experienceType)&&
     (state.experienceLevel==='Todos'||e.nivel===state.experienceLevel));
- const typesUi=['🎣 Pescar','🥾 Senderismo','🤿 Bucear','🚣 Kayak','🏕️ Acampar'];
+ const typesUi=V4_ACTIVITIES.filter(x=>x!=='Todas');
  return header('ELIGE LO QUE QUIERES HACER','Explora por actividad',
     'No necesitas conocer el destino. Elige una actividad y te mostramos zonas para planearla.')+
  `<section class="section"><div class="experience-intro"><div><span class="eyebrow">EXPERIENCIAS QUE SE ADAPTAN A TI</span>
  <h3>¿Qué quieres hacer?</h3><p>Elige una actividad para buscarla en cualquier estado y municipio. Conservamos el catálogo piloto de pesca en Veracruz debajo.</p></div>
- <div class="experience-activity-list">${typesUi.map((a,i)=>`<button type="button" class="experience-activity-option ${i===0?'chosen':''}" ${i===0?'aria-pressed="true"':''} data-action="experience-activity" data-type="${i===0?'Pescar':esc(a)}">${a}<small>Buscar en México</small></button>`).join('')}</div></div>
+ <div class="field"><label for="experience-national-state">Estado donde quieres buscar</label><select id="experience-national-state">${state.destinations.map(x=>`<option ${x===(state.experienceNationalState||state.municipioEstado)?'selected':''} value="${esc(x)}">${esc(x)}</option>`).join('')}</select></div><div class="experience-activity-list">${typesUi.map(a=>`<button type="button" class="experience-activity-option" data-action="experience-activity" data-type="${esc(a)}">${esc(a)}<small>Elegir municipio</small></button>`).join('')}</div></div>
  <div class="experience-controls card"><div class="field"><label for="experience-region">Región</label><select id="experience-region"><option value="Veracruz" selected>Veracruz</option></select></div>
  <div class="field"><label for="experience-zone">Zona</label><select id="experience-zone">${zones.map(z=>`<option value="${esc(z)}" ${state.experienceZone===z?'selected':''}>${esc(z)}</option>`).join('')}</select></div>
  <div class="field"><label for="experience-type">Modalidad</label><select id="experience-type">${types.map(t=>`<option value="${esc(t)}" ${state.experienceType===t?'selected':''}>${esc(t)}</option>`).join('')}</select></div>
@@ -219,7 +219,7 @@ function renderDock(){let el=$('#dock');el.classList.add('hidden');el.innerHTML=
  if(!t){el.classList.add('hidden');return}let b=state.detail.presupuesto;el.classList.remove('hidden');el.innerHTML=`<div class="dock-main"><div class="dock-title">✈ Mi viaje: ${esc(t.destino)}</div><div class="bar-data"><span>📅 ${dateES(t.fecha_inicio)}</span><span>💰 Presupuesto ${money(b.presupuesto.monto_total)}</span><span>📊 Gastado ${money(b.gasto_real)}</span><span>🗓 ${state.detail.dias.reduce((acc,v)=>acc+v.actividades.length,0)} actividades</span></div></div><div class="dock-right"><strong style="color:${b.saldo<0?'#c65345':'#138278'}">Saldo ${money(b.saldo)}</strong><button class="btn primary sm" data-nav="agenda">Ver plan →</button></div>`}
 
 // TravelPlanner Flex 2.4 — selector de 212 municipios, OSM en demanda y ranking transparente.
-const V4_ACTIVITIES=['Todas','Naturaleza','Cultura','Gastronomía','Hoteles','Pescar','Senderismo','Bucear','Kayak','Acampar','Playas','Compras'];
+const V4_ACTIVITIES=['Todas','Naturaleza','Cultura','Gastronomía','Hoteles','Pescar','Senderismo','Bucear','Kayak','Acampar','Playas','Compras','Museos','Artesanías','Fotografía','Ciclismo'];
 async function loadMunicipalList(){
  const region=state.municipioEstado;
  try{
@@ -228,26 +228,26 @@ async function loadMunicipalList(){
   state.municipioNombres=d.municipios||[];state.municipioFuente=d.fuente;
   state.municipioCatalogoCargado=true;
   if(!state.municipioNombres.includes(state.municipioNombre))state.municipioNombre=state.municipioNombres[0]||'';
-  if(state.tab==='municipios')render();
+  if(state.tab==='municipios'){render();if(state.municipioNombre)await loadMunicipalRecommendations(false);}
  }catch(err){if(state.municipioEstado!==region)return;state.municipioFuente='parcial';state.municipioCatalogoCargado=true;state.municipioNombres=[];if(state.tab==='municipios')render();fail(err)}
 }
-async function loadMunicipalRecommendations(){
- if(state.municipioCargando)return;
+async function loadMunicipalRecommendations(online=false){
+ if(!state.municipioNombre)return;
+ const req=(state.municipioRequest||0)+1;state.municipioRequest=req;
+ const current=()=>state.municipioRequest===req&&p.get('estado')===state.municipioEstado&&p.get('municipio')===state.municipioNombre&&p.get('actividad')===state.municipioActividad&&p.get('interes')===state.municipioInteres;
+ const p=new URLSearchParams({estado:state.municipioEstado,municipio:state.municipioNombre,actividad:state.municipioActividad,interes:state.municipioInteres,cerca:state.municipioFiltroCerca?'1':'0',en_linea:online?'1':'0'});
  state.municipioCargando=true;
- state.municipioCargado=false;
- render();
- const p=new URLSearchParams({estado:state.municipioEstado,municipio:state.municipioNombre,actividad:state.municipioActividad,interes:state.municipioInteres,cerca:state.municipioFiltroCerca?'1':'0'});
+ if(!online){state.municipioInfo=null;state.municipioResultados=[];state.municipioCargado=false;}
+ if(state.tab==='municipios')render();
  try{
    const result=await api('/api/recomendaciones-municipio?'+p.toString());
-   state.municipioResultados=result.lugares||[];
-   state.municipioInfo=result;
-   state.municipioCargado=true;
-   // Permite reutilizar galería y botón Agregar sin cambiar la base del itinerario.
+   if(!current())return;
+   state.municipioResultados=result.lugares||[];state.municipioInfo=result;state.municipioCargado=true;
    for(const r of state.municipioResultados){
-      if(!placeById(r.id_lugar))state.catalog.push({id_lugar:r.id_lugar,ciudad:state.municipioEstado,nombre:r.nombre,lat:r.lat,lon:r.lon,imagen:r.imagen||'/static/img/photo-placeholder.svg',fuente:r.fuente,credito:'Colaboradores de OpenStreetMap',licencia:'ODbL 1.0',categoria:r.categoria||r.actividad,descripcion:r.descripcion,costo_estimado:0,precio_estimado:0,duracion_min:90});
+      if(!placeById(r.id_lugar))state.catalog.push({...r,ciudad:state.municipioEstado,imagen:r.imagen||'/static/img/photo-placeholder.svg',categoria:r.categoria||r.actividad,costo_estimado:0,precio_estimado:r.precio_estimado||0,duracion_min:r.duracion_min||90});
    }
- }catch(err){state.municipioResultados=[];state.municipioInfo=null;fail(err)}
- finally{state.municipioCargando=false;if(state.tab==='municipios')render()}
+ }catch(err){if(current())fail(err)}
+ finally{if(current()){state.municipioCargando=false;if(state.tab==='municipios')render()}}
 }
 function municipiosPage(){
  const municipio=state.municipioNombre;
@@ -274,16 +274,17 @@ function municipiosPage(){
  }).join('');
  const info=state.municipioInfo||{};
  const status=info.estado_consulta||'';
- const statusText = {'cache':'Datos del catálogo guardados.','openstreetmap':'Consulta actualizada desde OpenStreetMap.','offline':'Modo sin consulta externa: solo fichas verificadas guardadas.','limitado':'El proveedor limitó temporalmente consultas; intenta después.','ocupado':'Hay otra consulta en curso; inténtalo de nuevo.','pausa':'Espera unos segundos antes de consultar otro municipio.','no-disponible':'OpenStreetMap no respondió; mostrando los datos que tenemos.','':'Pulsa Buscar para consultar lugares documentados.'}[status]||'Consulta disponible';
- const warning = !state.municipioCargado?'Selecciona municipio y actividad, después pulsa Buscar. La información se consulta bajo demanda.':info.limite_municipal_encontrado?'Los puntos OSM provienen del límite municipal cartografiado. Verifica acceso y situación real.':"No pudimos verificar el límite municipal en OSM; no hemos añadido lugares de otro municipio como si fueran de éste.";
+ const statusText = {'local':'Catálogo local disponible; puedes buscar más sitios en línea.','cache':'Datos del catálogo guardados.','openstreetmap':'Consulta actualizada desde OpenStreetMap.','offline':'Modo sin consulta externa: solo fichas verificadas guardadas.','limitado':'El proveedor limitó temporalmente consultas; intenta después.','ocupado':'Hay otra consulta en curso; inténtalo de nuevo.','pausa':'Espera unos segundos antes de consultar otro municipio.','no-disponible':'OpenStreetMap no respondió; mostrando los datos que tenemos.','':'Pulsa Buscar para consultar lugares documentados.'}[status]||'Consulta disponible';
+ const warning = status==='local'?'Las ideas son propuestas de visita, no lugares comprobados; las fichas del catálogo son referencias.':!state.municipioCargado?'Selecciona municipio y actividad, después pulsa Buscar. La información se consulta bajo demanda.':info.limite_municipal_encontrado?'Los puntos OSM provienen del límite municipal cartografiado. Verifica acceso y situación real.':"No pudimos verificar el límite municipal en OSM; no hemos añadido lugares de otro municipio como si fueran de éste.";
  return header('DESCUBRE MÁS MUNICIPIOS','Encuentra experiencias cerca de ti','Consulta municipios y alcaldías de México. Lugares bajo demanda, con fuentes y puntajes explicables.')+
- `<section class="municipal-banner"><div><span class="eyebrow">MÉXICO · 32 ENTIDADES</span><h3>Descubre un municipio de México.</h3><p>Recomendaciones según actividad, interés y fuente. No por supuestas reseñas o visitantes.</p></div><span class="municipal-banner-symbol">🌿</span></section>
- <section class="municipal-filters card card-pad">${inputSelect('municipio-estado','Estado',state.destinations,state.municipioEstado)}${state.municipioFuente==='parcial'?`<div class="field"><label>Municipio (catálogo no disponible, escribe el nombre oficial)</label><input id="municipio-nombre" list="v4-municipios" value="${esc(municipio)}"><datalist id="v4-municipios">${state.municipioNombres.map(x=>`<option value="${esc(x)}"></option>`).join('')}</datalist></div>`:inputSelect('municipio-nombre','Municipio',state.municipioNombres.length?state.municipioNombres:[''],municipio)}${inputSelect('municipio-actividad','Actividad',V4_ACTIVITIES,state.municipioActividad)}${inputSelect('municipio-interes','Me interesa',['Todos','Agua y lagunas','Selva y senderos','Fauna','Historia','Museos','Comida local','Parques'],state.municipioInteres==='Todas'?'Todos':state.municipioInteres)}${inputSelect('municipio-orden','Ordenar por',['Mejor coincidencia','Nombre (A–Z)'],state.municipioOrden==='puntaje'?'Mejor coincidencia':'Nombre (A–Z)')}
+ `<section class="municipal-banner"><div><span class="eyebrow">MÉXICO · 32 ENTIDADES · 2,478 MUNICIPIOS Y ALCALDÍAS</span><h3>Descubre un municipio de México.</h3><p>Recomendaciones según actividad, interés y fuente. No por supuestas reseñas o visitantes.</p></div><span class="municipal-banner-symbol">🌿</span></section>
+ <section class="municipal-filters card card-pad">${inputSelect('municipio-estado','Estado',state.destinations,state.municipioEstado)}${state.municipioFuente==='parcial'?`<div class="field"><label>Municipio (catálogo no disponible, escribe el nombre oficial)</label><input id="municipio-nombre" list="v4-municipios" value="${esc(municipio)}"><datalist id="v4-municipios">${state.municipioNombres.map(x=>`<option value="${esc(x)}"></option>`).join('')}</datalist></div>`:inputSelect('municipio-nombre','Municipio ('+state.municipioNombres.length+' opciones)',state.municipioNombres.length?state.municipioNombres:[''],municipio)}${inputSelect('municipio-actividad','Actividad',V4_ACTIVITIES,state.municipioActividad)}${inputSelect('municipio-interes','Me interesa',['Todos','Agua y lagunas','Selva y senderos','Fauna','Historia','Museos','Comida local','Parques'],state.municipioInteres==='Todas'?'Todos':state.municipioInteres)}${inputSelect('municipio-orden','Ordenar por',['Mejor coincidencia','Nombre (A–Z)'],state.municipioOrden==='puntaje'?'Mejor coincidencia':'Nombre (A–Z)')}
  <label class="municipal-nearby"><input type="checkbox" id="municipio-cerca" ${state.municipioFiltroCerca?'checked':''}> Mostrar también lugares de los alrededores (hasta 15 km aproximadamente)</label>
- <button class="btn primary" data-action="municipio-actualizar" ${state.municipioCargando||!state.municipioCatalogoCargado||!municipio?'disabled':''}>${state.municipioCargando?'Consultando…':'Buscar lugares →'}</button></section>
+ <button class="btn primary" data-action="municipio-actualizar" ${state.municipioCargando||!state.municipioCatalogoCargado||!municipio?'disabled':''}>${state.municipioCargando?'Consultando…':'Buscar más lugares reales en OSM →'}</button></section>
+ <section class="section"><h3>Ideas para visitar ${esc(municipio||'un municipio')}</h3><p class="tagline">Propuestas editables para planificar. No son establecimientos ni servicios confirmados.</p><div class="municipal-grid">${(info.ideas||[]).map(x=>`<article class="card card-pad"><span class="pill">Idea · ${esc(x.categoria)}</span><h3>${esc(x.nombre)}</h3><p>${esc(x.descripcion)}</p><div class="municipal-actions"><button class="btn sm primary" data-action="municipio-idea" data-id="${esc(x.id)}">+ Mi itinerario</button><a class="btn sm outline" href="${esc(x.mapa)}" target="_blank" rel="noopener noreferrer">Consultar opciones ↗</a></div></article>`).join('')}</div></section>
  <section class="section"><div class="municipal-results-title"><div><h3>${state.municipioCargando?'Buscando…':state.municipioCargado?view.length+' recomendaciones encontradas':'Busca lugares de tu municipio'}</h3><p>${esc(municipio)}, ${esc(state.municipioEstado)} · ${esc(state.municipioActividad)} · ${esc(statusText)}</p></div><span class="pill">Ranking transparente /100</span></div>
  <div class="municipal-explanation"><strong>Cómo ordenamos:</strong> Actividad 40 · Municipio 25 · Interés 15 · Fuente 15 · Ficha 5. ${esc(warning)}<div><small>© colaboradores de OpenStreetMap · ODbL. Datos colaborativos, no se garantiza exhaustividad ni vigencia. <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">Atribución</a>.</small></div></div>
- ${state.municipioCargando?'<p>Consultando datos municipales. Si es la primera búsqueda puede tardar algunos segundos…</p>':view.length?`<div class="municipal-grid">${cards}</div>`:`<div class="empty"><h3>${state.municipioCargado?'No hay resultados verificados para esta búsqueda':'¿Qué te gustaría visitar?'}</h3><p>${state.municipioCargado?'Prueba otra categoría o consulta el mapa. Que no haya resultados no significa que no existan lugares en ese municipio.':'Elige un municipio y actividad, y pulsa Buscar. También puedes explorar el catálogo anterior.'}</p><a class="btn soft" href="https://www.openstreetmap.org/search?query=${encodeURIComponent(municipio+', '+state.municipioEstado+', México')}" target="_blank" rel="noopener noreferrer">Buscar en OpenStreetMap ↗</a></div>`}
+ ${view.length?`<div class="municipal-grid">${cards}</div>`:`<div class="empty"><h3>${state.municipioCargado?'No hay resultados verificados para esta búsqueda':'¿Qué te gustaría visitar?'}</h3><p>${state.municipioCargado?'Prueba otra categoría o consulta el mapa. Que no haya resultados no significa que no existan lugares en ese municipio.':'Elige un municipio y actividad, y pulsa Buscar. También puedes explorar el catálogo anterior.'}</p><a class="btn soft" href="https://www.openstreetmap.org/search?query=${encodeURIComponent(municipio+', '+state.municipioEstado+', México')}" target="_blank" rel="noopener noreferrer">Buscar en OpenStreetMap ↗</a></div>`}
  </section>`;
 }
 
@@ -359,7 +360,7 @@ function openForm(type,editId=null,extras={}){
    const participants=editId&&state.detail?.viaje?.id_viaje===editId?(state.detail.viajeros||[]):[];
    const participationPanel=editId?`<section class="v34-members"><h3>Integrantes del viaje</h3><p class="tiny muted">Si alguien canceló, usa su botón. Se descontará un viajero y se recalcularán las comidas automáticas. Las reservas ya contratadas deben revisarse manualmente.</p>${participants.length?participants.map(x=>`<div class="v34-member-row"><strong>${esc(x.nombre)}</strong><button class="btn sm outline" type="button" data-action="v34-cancel-participant" data-id="${x.id_viajero}">Ya no viaja</button></div>`).join(''):'<p class="tiny muted">No hay integrantes con nombre registrados. Puedes cambiar el número directamente. Para añadir nombres ve a Más → Viaje en grupo.</p>'}<p class="tiny muted">Si ya hay pagos registrados a nombre de alguien, deberás reasignarlos antes de quitarlo, para conservar el historial.</p></section>`:'';
    formModal(editId?'Editar viaje':'Crear un viaje nuevo','viaje',tripFields(v),{...v,notas:v4PlainNotes(v?.notas)},editId,
-    editId?'Puedes cambiar nombre, destino, fechas, personas y notas. Se conservan los datos del itinerario. Al reducir viajeros, verifica los boletos y las reservas existentes.':'Escoge un destino y comienza a armar tu viaje. La barra inferior resumirá tus elecciones.',participationPanel+(!editId?`<div class="field"><label>Municipio / alcaldía (opcional, para clima)</label><input name="municipio" maxlength="100" placeholder="Nombre oficial del municipio"></div>`:''));renderDock();return
+    editId?'Puedes cambiar nombre, destino, fechas, personas y notas. Se conservan los datos del itinerario. Al reducir viajeros, verifica los boletos y las reservas existentes.':'Escoge un destino y comienza a armar tu viaje. La barra inferior resumirá tus elecciones.',participationPanel+(!editId?`<div class="field"><label>Municipio / alcaldía (opcional, para clima)</label><select name="municipio" id="v41-manual-municipio"><option value="">Sin municipio específico</option></select><small id="v41-manual-status"></small></div>`:''));if(!editId)v41ManualMunicipios(v.destino,extras.municipio||'');renderDock();return
  }
  let original=null,day=null;
  if(type==='hospedaje')original=d.hospedajes.find(x=>x.id_hospedaje===editId);
@@ -408,7 +409,7 @@ async function submitForm(form){let kind=form.dataset.kind,id=form.dataset.id?Nu
    else{
      let res=await api('/api/viajes',{method:'POST',body:data});const pendingPlace=state.pendingPlaceId;const pendingRecommendation=state.pendingRecommendation;state.pendingPlaceId=null;state.pendingRecommendation=null;closeModal();await loadTrips(res.id_viaje);state.city=data.destino;
      if(pendingPlace){go('planificar');v3RecommendPlace(pendingPlace);toast('Viaje creado. Elige el día para tu actividad.');return}
-     if(pendingRecommendation){if(pendingRecommendation.kind==='transporte')pendingRecommendation.extras.fecha_hora_salida=data.fecha_inicio+'T08:00';go('reservas');openForm(pendingRecommendation.kind,null,pendingRecommendation.extras);toast('Viaje creado. Completa los datos de la opción elegida.');return}
+     if(pendingRecommendation){if(pendingRecommendation.kind==='transporte')pendingRecommendation.extras.fecha_hora_salida=data.fecha_inicio+'T08:00';go(pendingRecommendation.kind==='actividad'?'planificar':'reservas');openForm(pendingRecommendation.kind,null,pendingRecommendation.extras);toast('Viaje creado. Completa los datos de la opción elegida.');return}
    }
    state.dayIndex=0;go('planificar');toast('¡Tu viaje está creado! Ahora planea cada día.');return
  }
@@ -442,7 +443,7 @@ async function updatePlanB(){let mot=$('#planb-reason')?.value||'lluvia';try{let
  }catch(e){fail(e)}}
 async function chooseAction(action,el){let id=el.dataset.id,tab=el.dataset.nav;try{
  if(tab){go(tab);return}
- if(action==='experience-activity'){state.municipioActividad=el.dataset.type.replace(/^[^A-Za-zÁÉÍÓÚáéíóú]+/u,'').trim();state.municipioResultados=[];state.municipioCargado=false;go('municipios');return}
+ if(action==='experience-activity'){const region=$('#experience-national-state')?.value||state.municipioEstado;if(region!==state.municipioEstado){state.municipioEstado=region;state.municipioNombre='';state.municipioNombres=[];state.municipioCatalogoCargado=false;}state.municipioActividad=el.dataset.type;state.municipioResultados=[];state.municipioInfo=null;state.municipioCargado=false;go('municipios');if(state.municipioCatalogoCargado)await loadMunicipalRecommendations(false);return}
  if(action==='experience-reset'){state.experienceZone='Todas';state.experienceType='Todas';state.experienceLevel='Todos';render();return}
  if(action==='experience-detail'){openExperienceDetails(id);return}
  if(action==='experience-add'){openExperienceAdd(id);return}
@@ -453,8 +454,9 @@ async function chooseAction(action,el){let id=el.dataset.id,tab=el.dataset.nav;t
    if(action==='experience-dot')state.experiencePhotoIndex=Number(el.dataset.index)||0;
    updateExperienceGallery();return;
  }
- if(action==='municipio-actualizar'){await loadMunicipalRecommendations();return}
- if(action==='municipio-volver'){state.municipioEstado='Veracruz';state.municipioNombre='Catemaco';state.municipioActividad='Naturaleza';state.municipioInteres='Todos';state.municipioCargado=false;await loadMunicipalList();await loadMunicipalRecommendations();return}
+ if(action==='municipio-actualizar'){await loadMunicipalRecommendations(true);return}
+ if(action==='municipio-idea'){const x=state.municipioInfo?.ideas?.find(x=>x.id===id);if(!x)return;const extras={nombre:x.nombre,lugar:x.lugar,categoria:['Cultura','Naturaleza','Gastronomía'].includes(x.categoria)?x.categoria:'Otros',hora_inicio:'10:00',duracion_min:90,costo_estimado:0};if(!trip()||trip().destino!==state.municipioEstado){state.exploreDestination=state.municipioEstado;state.pendingRecommendation={kind:'actividad',extras};openForm('viaje',null,{destino:state.municipioEstado,municipio:state.municipioNombre});return}openForm('actividad',null,extras);return}
+ if(action==='municipio-volver'){state.municipioEstado='Veracruz';state.municipioNombre='Catemaco';state.municipioActividad='Naturaleza';state.municipioInteres='Todos';state.municipioCargado=false;await loadMunicipalList();return}
  if(action==='municipio-explicacion'){state.municipioExplicacion=state.municipioExplicacion===id?null:id;render();return}
  if(action==='v4-auto'){v4AutoForm();return}
  if(action==='newtrip'){openForm('viaje');return}
@@ -564,16 +566,18 @@ async function chooseAction(action,el){let id=el.dataset.id,tab=el.dataset.nav;t
 // Delegación única para botones en contenido, barra inferior y modales.
 document.addEventListener('click',e=>{const b=e.target.closest('[data-action],[data-nav]');if(b){e.preventDefault();chooseAction(b.dataset.action||'',b)}});
 document.addEventListener('change',async e=>{
+ if(e.target.name==='destino'&&e.target.closest('#editor-form[data-kind="viaje"]')&&$('#v41-manual-municipio')){await v41ManualMunicipios(e.target.value);return}
  if(e.target.id==='v4-destino'){await v4AutoMunicipios(e.target.value);return}
  if(e.target.id==='trip-select'){try{await loadTrips(Number(e.target.value));state.dayIndex=0;go('planificar')}catch(err){fail(err)}}
  if(e.target.id==='city-filter'){state.exploreDestination=e.target.value;state.city=e.target.value;state.filter='Todos';state.catalogSearch='';render();}
- if(e.target.id==='municipio-estado'){state.municipioEstado=e.target.value;state.municipioNombre='';state.municipioNombres=[];state.municipioFuente=null;state.municipioCatalogoCargado=false;state.municipioCargado=false;state.municipioResultados=[];render();await loadMunicipalList()}
- if(e.target.id==='municipio-nombre'){state.municipioNombre=e.target.value.trim();state.municipioCargado=false;state.municipioResultados=[];if(e.target.tagName==='SELECT')render();else {const btn=document.querySelector('[data-action=municipio-actualizar]');if(btn)btn.disabled=!state.municipioNombre;}}
- if(e.target.id==='municipio-actividad'){state.municipioActividad=e.target.value;state.municipioCargado=false;state.municipioResultados=[];render()}
- if(e.target.id==='municipio-interes'){state.municipioInteres=e.target.value;state.municipioCargado=false;state.municipioResultados=[];render()}
+ if(e.target.id==='municipio-estado'){state.municipioEstado=e.target.value;state.municipioNombre='';state.municipioNombres=[];state.municipioFuente=null;state.municipioCatalogoCargado=false;state.municipioCargado=false;state.municipioResultados=[];state.municipioInfo=null;state.municipioRequest=(state.municipioRequest||0)+1;state.municipioCargando=false;render();await loadMunicipalList()}
+ if(e.target.id==='municipio-nombre'){state.municipioNombre=e.target.value.trim();await loadMunicipalRecommendations(false)}
+ if(e.target.id==='municipio-actividad'){state.municipioActividad=e.target.value;await loadMunicipalRecommendations(false)}
+ if(e.target.id==='municipio-interes'){state.municipioInteres=e.target.value;await loadMunicipalRecommendations(false)}
  if(e.target.id==='municipio-orden'){state.municipioOrden=e.target.value==='Nombre (A–Z)'?'nombre':'puntaje';render()}
- if(e.target.id==='municipio-cerca'){state.municipioFiltroCerca=e.target.checked;state.municipioCargado=false;state.municipioResultados=[];render()}
+ if(e.target.id==='municipio-cerca'){state.municipioFiltroCerca=e.target.checked;await loadMunicipalRecommendations(false)}
 
+ if(e.target.id==='experience-national-state'){state.experienceNationalState=e.target.value;return}
  if(e.target.id==='experience-zone'){state.experienceZone=e.target.value;render()}
  if(e.target.id==='experience-type'){state.experienceType=e.target.value;render()}
  if(e.target.id==='experience-level'){state.experienceLevel=e.target.value;render()}
@@ -784,12 +788,17 @@ init();
 function v4AutoForm(){
  const opts=state.destinations.map(x=>`<option value="${esc(x)}" ${x===(state.exploreDestination||'Veracruz')?'selected':''}>${esc(x)}</option>`).join('');
  const start=new Date(Date.now()+86400000).toISOString().slice(0,10),end=new Date(Date.now()+4*86400000).toISOString().slice(0,10);
- showModal('Generar itinerario automático',`<p class="modal-sub">Crea un borrador editable con tres comidas por día, actividades, hotel y transporte de ida y regreso. Precios y horarios son orientativos; no se realizan compras.</p><form id="v4-auto-form"><div class="form-grid">${input('nombre','Nombre del viaje','text','Mi próxima aventura',true)}<div class="field"><label>Estado de destino</label><select id="v4-destino" name="destino" required>${opts}</select></div><div class="field"><label>Municipio / alcaldía (opcional)</label><input name="municipio" id="v4-municipio" list="v4-municipios-auto" placeholder="Zona de referencia del estado" maxlength="100"><datalist id="v4-municipios-auto"></datalist><small id="v4-municipio-status">Consultando catálogo…</small></div><div class="field"><label>Estado de origen</label><select name="origen_estado" required>${opts}</select></div>${input('origen_ciudad','Ciudad de origen (opcional)','text','')}${input('fecha_inicio','Fecha de inicio','date',start,true)}${input('fecha_fin','Fecha de regreso','date',end,true)}${input('num_viajeros','Número de viajeros','number',1,true,'max="100"')}<div class="field"><label>Transporte principal</label><select name="medio"><option value="autobus">Autobús</option><option value="avion">Avión</option><option value="auto">Auto</option></select></div>${input('integrantes','Nombres de integrantes (uno por línea, opcional)','textarea','')}${input('notas','Notas (opcional)','textarea','')}</div><div class="v4-info">El sistema busca sitios documentados. Si no hay resultados, deja opciones pendientes de elegir en vez de inventar establecimientos. Las tarifas son presupuestos de referencia, no cotizaciones.</div><div class="form-actions"><button type="button" class="btn outline" data-action="close">Cancelar</button><button type="submit" class="btn primary">✦ Generar itinerario</button></div></form>`,true);
+ showModal('Generar itinerario automático',`<p class="modal-sub">Crea un borrador editable con tres comidas por día, actividades, hotel y transporte de ida y regreso. Precios y horarios son orientativos; no se realizan compras.</p><form id="v4-auto-form"><div class="form-grid">${input('nombre','Nombre del viaje','text','Mi próxima aventura',true)}<div class="field"><label>Estado de destino</label><select id="v4-destino" name="destino" required>${opts}</select></div><div class="field"><label>Municipio / alcaldía (opcional)</label><select name="municipio" id="v4-municipio"><option value="">Sin municipio específico</option></select><small id="v4-municipio-status">Consultando catálogo…</small></div><div class="field"><label>Estado de origen</label><select name="origen_estado" required>${opts}</select></div>${input('origen_ciudad','Ciudad de origen (opcional)','text','')}${input('fecha_inicio','Fecha de inicio','date',start,true)}${input('fecha_fin','Fecha de regreso','date',end,true)}${input('num_viajeros','Número de viajeros','number',1,true,'max="100"')}<div class="field"><label>Transporte principal</label><select name="medio"><option value="autobus">Autobús</option><option value="avion">Avión</option><option value="auto">Auto</option></select></div>${input('integrantes','Nombres de integrantes (uno por línea, opcional)','textarea','')}${input('notas','Notas (opcional)','textarea','')}</div><div class="v4-info">El sistema busca sitios documentados. Si no hay resultados, deja opciones pendientes de elegir en vez de inventar establecimientos. Las tarifas son presupuestos de referencia, no cotizaciones.</div><div class="form-actions"><button type="button" class="btn outline" data-action="close">Cancelar</button><button type="submit" class="btn primary">✦ Generar itinerario</button></div></form>`,true);
  v4AutoMunicipios($('#v4-destino').value);
 }
+async function v41ManualMunicipios(region,selected=''){
+ const field=$('#v41-manual-municipio'),status=$('#v41-manual-status');if(!field||!status)return;
+ field.innerHTML='<option value="">Sin municipio específico</option>';status.textContent='Cargando municipios…';
+ try{const d=await api('/api/municipios-mexico?estado='+encodeURIComponent(region));if($('#v41-manual-municipio')!==field||field.form?.elements.destino.value!==region)return;field.innerHTML='<option value="">Sin municipio específico</option>'+(d.municipios||[]).map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('');field.value=selected;status.textContent=d.municipios.length+' opciones disponibles.';}catch(e){if($('#v41-manual-municipio')===field)status.textContent='No se pudo cargar el catálogo.';}
+}
 async function v4AutoMunicipios(region){
- const field=$('#v4-municipio');if(!field)return;field.value='';$('#v4-municipios-auto').innerHTML='';$('#v4-municipio-status').textContent='Consultando catálogo…';
- try{const d=await api('/api/municipios-mexico?estado='+encodeURIComponent(region));if($('#v4-destino')?.value!==region)return;$('#v4-municipios-auto').innerHTML=(d.municipios||[]).map(x=>`<option value="${esc(x)}"></option>`).join('');$('#v4-municipio-status').textContent=d.completo?'Catálogo municipal disponible.':'Catálogo parcial; puedes escribir el nombre oficial.';}catch(e){if($('#v4-destino')?.value===region)$('#v4-municipio-status').textContent='No hay catálogo en línea; escribe el nombre oficial.';}
+ const field=$('#v4-municipio');if(!field)return;field.innerHTML='<option value="">Sin municipio específico</option>';$('#v4-municipio-status').textContent='Consultando catálogo…';
+ try{const d=await api('/api/municipios-mexico?estado='+encodeURIComponent(region));if($('#v4-destino')?.value!==region)return;field.innerHTML='<option value="">Sin municipio específico</option>'+(d.municipios||[]).map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('');$('#v4-municipio-status').textContent=(d.municipios||[]).length+' municipios y alcaldías disponibles.';}catch(e){if($('#v4-destino')?.value===region)$('#v4-municipio-status').textContent='No se pudo cargar el catálogo; vuelve a abrir el formulario.';}
 }
 async function v4SubmitAuto(form){
  const btn=form.querySelector('[type=submit]');if(btn.disabled)return;const data=Object.fromEntries(new FormData(form));data.num_viajeros=Number(data.num_viajeros);data.integrantes=data.integrantes.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
