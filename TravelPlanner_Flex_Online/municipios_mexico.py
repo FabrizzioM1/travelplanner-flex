@@ -1,5 +1,7 @@
 """National INEGI municipal directory and bounded OSM point-of-interest queries."""
 import json, re
+from pathlib import Path
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from municipios_veracruz import MUNICIPIOS, extract_osm, norm
 
@@ -9,30 +11,42 @@ STATES = dict(zip([
 'AGU BCN BCS CAM COA COL CHP CHH CMX DUR GUA GRO HID JAL MEX MIC MOR NAY NLE OAX PUE QUE ROO SLP SIN SON TAB TAM TLA VER YUC ZAC'.split(),
 ['Aguascalientes','Tijuana','Los Cabos','Campeche','Saltillo','Colima','Tuxtla Gutiérrez','Chihuahua','Cuauhtémoc','Durango','Guanajuato','Acapulco de Juárez','Pachuca de Soto','Guadalajara','Toluca','Morelia','Cuernavaca','Tepic','Monterrey','Oaxaca de Juárez','Puebla','Querétaro','Benito Juárez','San Luis Potosí','Culiacán','Hermosillo','Centro','Victoria','Tlaxcala','Veracruz','Mérida','Zacatecas'])))
 # Activity-specific searches only claim a match if OSM tags/name indicate it.
-ACTIVITIES = ('Todas','Naturaleza','Cultura','Gastronomía','Hoteles','Pescar','Senderismo','Bucear','Kayak','Acampar','Playas','Compras')
-INTEREST_TAGS = {'Pescar':('fishing','pesca'), 'Senderismo':('hiking','sender','trail'), 'Bucear':('diving','buceo','scuba'), 'Kayak':('kayak','canoe'), 'Acampar':('camp_site','camping','campamento'), 'Playas':('beach','playa'), 'Compras':('marketplace','mall','mercado','shopping','supermarket')}
+ACTIVITIES = ('Todas','Naturaleza','Cultura','Gastronomía','Hoteles','Pescar','Senderismo','Bucear','Kayak','Acampar','Playas','Compras','Museos','Artesanías','Fotografía','Ciclismo')
+INTEREST_TAGS = {'Pescar':('fishing','pesca'), 'Senderismo':('hiking','sender','trail'), 'Bucear':('diving','buceo','scuba'), 'Kayak':('kayak','canoe'), 'Acampar':('camp_site','camping','campamento'), 'Playas':('beach','playa'), 'Compras':('marketplace','mall','mercado','shopping','supermarket'), 'Museos':('museum','museo'), 'Artesanías':('craft','artesan'), 'Fotografía':('viewpoint','mirador','paisaje'), 'Ciclismo':('cycling','bicycle','ciclismo')}
 
-def get_municipalities(state, read_cache, write_cache):
-    code,_,reference = STATES[state]
-    key=f'v4:inegi:{code:02d}'
-    cached=read_cache(key)
-    if cached:
-        try:
-            names=json.loads(cached['payload'])
-            if isinstance(names,list) and names: return names,'cache'
-        except (ValueError, TypeError): pass
-    if state=='Veracruz': return list(MUNICIPIOS),'local'
-    try:
-        req=Request(f'https://gaia.inegi.org.mx/wscatgeo/v2/mgem/{code:02d}',headers={'Accept':'application/json','User-Agent':'TravelPlannerFlex/4.0'})
-        with urlopen(req,timeout=7) as r: result=json.load(r)
-        data=result if isinstance(result,list) else result.get('datos',result.get('data',[]))
-        if isinstance(data,dict): data=[data]
-        names=sorted({str(x['nomgeo']).strip() for x in data if x.get('nomgeo')},key=norm)
-        if not names: raise ValueError('Catálogo vacío')
-        write_cache(key,names)
-        return names,'INEGI'
-    except Exception:
-        return [reference],'parcial'
+MUNICIPAL_CATALOG = json.loads(Path(__file__).with_name('municipios_catalogo.json').read_text(encoding='utf-8'))
+assert set(MUNICIPAL_CATALOG)==set(STATES)
+
+def get_municipalities(state, read_cache=None, write_cache=None):
+    return list(MUNICIPAL_CATALOG[state]), 'local'
+
+def canonical_municipality(state, municipality):
+    return next((name for name in MUNICIPAL_CATALOG.get(state,[]) if norm(name)==norm(municipality)), None)
+
+IDEAS = {
+    'Cultura': ('Recorrido por el centro de la localidad','plaza principal, patrimonio y espacios culturales'),
+    'Gastronomía': ('Descubrir la comida local','mercados, fondas y comida regional'),
+    'Naturaleza': ('Paseo y observación del paisaje','parques y espacios públicos accesibles'),
+    'Hoteles': ('Buscar hospedaje','hoteles y alojamientos'),
+    'Pescar': ('Investigar opciones de pesca','pesca recreativa y permisos'),
+    'Senderismo': ('Investigar rutas de senderismo','senderos autorizados y guías'),
+    'Bucear': ('Investigar si hay opciones de buceo','centros de buceo y operadores autorizados'),
+    'Kayak': ('Investigar si hay opciones de kayak','kayak y operadores autorizados'),
+    'Acampar': ('Investigar zonas de campamento','campamentos autorizados'),
+    'Playas': ('Consultar si hay playas accesibles','playas'),
+    'Compras': ('Explorar comercios y productos locales','mercados y comercios'),
+    'Museos': ('Investigar museos y centros culturales','museos y centros culturales'),
+    'Artesanías': ('Buscar artesanías y talleres locales','artesanías y talleres'),
+    'Fotografía': ('Planear un recorrido fotográfico','paisajes, plazas y espacios públicos'),
+    'Ciclismo': ('Investigar rutas para ciclismo','ciclovías y rutas autorizadas'),
+}
+
+def municipal_ideas(state, municipality, activity):
+    label=f'{municipality}, {state}, México'
+    categories=('Cultura','Gastronomía','Naturaleza') if activity=='Todas' else (activity,)
+    return [dict(id=f'idea-{i}',nombre=f'{IDEAS[cat][0]} · {municipality}',categoria=cat,
+                 lugar=label,descripcion='Idea de planificación: busca '+IDEAS[cat][1]+'. Confirma que existan opciones, acceso y horarios; no representa un recinto verificado.',
+                 mapa='https://www.google.com/maps/search/?'+urlencode({'api':1,'query':IDEAS[cat][1]+' en '+label})) for i,cat in enumerate(categories)]
 
 def valid_name(name):
     return bool(name and len(name)<=100 and re.fullmatch(r"[\w .,'’()\-]+",name,re.UNICODE) and any(c.isalpha() for c in name))
@@ -49,7 +63,7 @@ def poi_query(state, municipality=None, coords=None):
     else:
         lat,lon=map(float,coords)
         prefix='';scope=f'around:15000,{lat:.5f},{lon:.5f}'
-    filters=['["tourism"~"^(attraction|museum|viewpoint|gallery|zoo|picnic_site|hotel|hostel|guest_house|camp_site)$"]','["natural"~"^(beach|waterfall|peak|cave_entrance|water|spring)$"]','["leisure"~"^(park|garden|nature_reserve|fishing)$"]','["amenity"~"^(restaurant|cafe|fast_food|marketplace|arts_centre)$"]','["historic"]','["sport"~"fishing|scuba_diving|canoe|hiking"]','["shop"~"^(mall|supermarket)$"]']
+    filters=['["tourism"~"^(attraction|museum|viewpoint|gallery|zoo|picnic_site|hotel|hostel|guest_house|camp_site)$"]','["natural"~"^(beach|waterfall|peak|cave_entrance|water|spring)$"]','["leisure"~"^(park|garden|nature_reserve|fishing)$"]','["amenity"~"^(restaurant|cafe|fast_food|marketplace|arts_centre)$"]','["historic"]','["sport"~"fishing|scuba_diving|canoe|hiking|cycling"]','["shop"~"^(mall|supermarket|craft|gift)$"]']
     return '[out:json][timeout:16];'+prefix+'('+''.join(f'nwr({scope})["name"]{f};' for f in filters)+');out center 160;'
 
 def parse_points(raw,state,municipality='',coords=None):
@@ -82,4 +96,4 @@ def matches(item,activity):
     if activity in INTEREST_TAGS:
         text=norm(' '.join([item['nombre'],*item.get('etiquetas',[])]))
         return any(term in text for term in INTEREST_TAGS[activity])
-    return item['categoria']==activity
+    return item['categoria']==activity or (activity=='Cultura' and item['categoria'] in ('Historia','Paseo'))
