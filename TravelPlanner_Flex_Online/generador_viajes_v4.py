@@ -53,6 +53,6 @@ def generate(db,tid,p,points,center,rows):
             if x:
                 name=x['nombre']; place=name; cat=x['categoria']; pid=x['id_lugar']; cost=float(x.get('precio_estimado') or 0)*people
             else:
-                name='Actividad por elegir · '+label;place=label;cat='Otros';pid='';cost=0
+                name=('Recorrido cultural por la localidad' if hour=='10:00' else 'Paseo y exploración local')+' · '+label+' (idea por confirmar)';place=label;cat='Cultura' if hour=='10:00' else 'Paseo';pid='';cost=0
             db.execute('INSERT INTO actividad(id_itinerario,nombre,hora_inicio,duracion_min,lugar,costo_estimado,categoria,lugar_id,estado) VALUES (?,?,?,?,?,?,?,?,?)',(d['id_itinerario'],name,hour,90,place,cost,cat,pid,'planeada'))
     return {'lugares':len(attractions),'restaurantes':len(food),'hoteles':len(hotels),'pendientes':not food or (not hotels and start!=end) or len(attractions)<sum(1 if i in (0,len(days)-1) else 2 for i in range(len(days))) or center is None}
