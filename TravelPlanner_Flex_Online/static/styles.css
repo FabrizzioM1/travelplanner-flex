@@ -448,3 +448,19 @@ body{background:#f5f8f8}
 
 /* 5.0.9: visible status for tickets with no verified/estimable tariff */
 .v3-pending-price{color:#9a5b08!important;font-size:.82rem;font-weight:800;white-space:nowrap}
+
+
+/* TravelPlanner Flex 5.1.0 — generación automática por presupuesto */
+.v510-budget-options{border-color:var(--accent,#16867e);background:linear-gradient(180deg,rgba(22,135,126,.055),transparent)}
+.v510-budget-choice{display:flex;align-items:flex-start;gap:11px;padding:12px;border:1px solid var(--line,#dce5e9);border-radius:12px;background:var(--card,#fff);cursor:pointer}
+.v510-budget-choice input{width:18px;height:18px;flex:0 0 18px;margin:2px 0 0;accent-color:var(--accent,#16867e)}
+.v510-budget-choice span{display:grid;gap:4px}
+.v510-budget-choice strong{font-size:.94rem;color:var(--ink,#183247)}
+.v510-budget-choice small{font-size:.79rem;line-height:1.45;color:var(--muted,#71808d)}
+.v510-budget-limit{padding:10px 12px;border:1px dashed var(--accent,#16867e);border-radius:12px;background:rgba(22,135,126,.04)}
+.v510-budget-limit input{width:100%}
+.v4-budget-hidden{display:none!important}
+.v510-budget-notice{display:grid;gap:5px;padding:13px 15px;margin:10px 0 14px;border:1px solid rgba(22,135,126,.35);border-radius:13px;background:rgba(22,135,126,.07);color:var(--ink,#183247)}
+.v510-budget-notice strong{font-size:.94rem}
+.v510-budget-notice span{font-size:.88rem;font-weight:700;color:var(--accent,#16867e)}
+.v510-budget-notice small{font-size:.78rem;line-height:1.45;color:var(--muted,#607486)}
