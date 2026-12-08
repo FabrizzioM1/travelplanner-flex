@@ -1298,16 +1298,41 @@ def auto_trip(p):
     google_hotels = []
     warnings = []
     if include_meals and meal_source == 'google':
-        try:
-            google_restaurants = search_places_for_itinerary(
-                'restaurantes y cafeterías', state, mun, center=center, include_price=True, page_size=12)
-            if not google_restaurants:
-                warnings.append('Google Maps no devolvió restaurantes; se usarán opciones del catálogo cuando existan.')
-        except PlacesProviderError as exc:
-            warnings.append('No se pudo consultar Google Maps para restaurantes: ' + str(exc))
-        except Exception as exc:
-            app.logger.warning('Generador automático: Google restaurantes (%s).', type(exc).__name__)
-            warnings.append('No se pudo consultar Google Maps para restaurantes; se intentará con el catálogo.')
+        # Tres búsquedas complementarias amplían el conjunto de opciones sin
+        # repetir un único resultado destacado (p. ej. el mismo restaurante).
+        restaurant_queries = (
+            ('restaurantes', 20),
+            ('cafeterías y lugares para desayunar', 12),
+            ('restaurantes de comida local y tradicional', 12),
+        )
+        restaurant_by_id = {}
+        query_errors = []
+        for restaurant_query, page_size in restaurant_queries:
+            try:
+                results = search_places_for_itinerary(
+                    restaurant_query, state, mun, center=center,
+                    include_price=True, page_size=page_size)
+                for place in results:
+                    place_id = str(place.get('id') or '').strip()
+                    if place_id:
+                        restaurant_by_id.setdefault(place_id, place)
+            except PlacesProviderError as exc:
+                query_errors.append(str(exc))
+            except Exception as exc:
+                app.logger.warning(
+                    'Generador automático: búsqueda de restaurantes "%s" (%s).',
+                    restaurant_query, type(exc).__name__)
+                query_errors.append(type(exc).__name__)
+        google_restaurants = list(restaurant_by_id.values())
+        if not google_restaurants:
+            warnings.append('Google Maps no devolvió restaurantes; se usarán opciones distintas del catálogo cuando existan.')
+        elif len(google_restaurants) < min(12, max(3, (end - start).days * 3)):
+            warnings.append(
+                f'Google Maps devolvió {len(google_restaurants)} restaurantes distintos. '
+                'El generador evitará repetirlos y dejará comidas pendientes si no hay suficientes opciones.'
+            )
+        if query_errors and not google_restaurants:
+            warnings.append('No se pudo completar la búsqueda de restaurantes en Google Maps.')
     if include_hotel and hotel_source == 'google' and (end - start).days > 0:
         try:
             google_hotels = search_places_for_itinerary(
@@ -1347,6 +1372,11 @@ def auto_trip(p):
         tid = create_trip(db, p)
         info = generate(db, tid, p, points, center, rows, options=options,
                         google_restaurants=google_restaurants, google_hotels=google_hotels)
+        if info.get('comidas_sin_restaurante'):
+            warnings.append(
+                f'{info["comidas_sin_restaurante"]} comida(s) quedaron pendientes porque no había suficientes restaurantes distintos. '
+                'Puedes buscar otro establecimiento desde cada comida.'
+            )
         total = calculated_plan(db, trip(db, tid), rows)['total_recomendado']
         db.execute('UPDATE presupuesto SET monto_total=? WHERE id_viaje=?', (total, tid))
 
