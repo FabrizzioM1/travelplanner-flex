@@ -18,6 +18,32 @@ def _round_money(value, step=50):
     return int(round(float(value) / step) * step)
 
 
+def resolve_origin_coordinates(city, state, fallback_coords, geocoder):
+    """Resolve the entered city; use state reference coordinates only as a disclosed fallback."""
+    city = str(city or '').strip()[:100]
+    fallback = (float(fallback_coords[0]), float(fallback_coords[1]))
+    if not city:
+        return fallback, 'centro_estatal', (
+            'No indicaste ciudad de origen. La distancia se estimó desde el centro geográfico del estado; '
+            'agrega tu ciudad para mejorar el cálculo.'
+        )
+    try:
+        geo = geocoder(city, state)
+    except Exception:
+        geo = None
+    if geo:
+        try:
+            lat, lon = float(geo['lat']), float(geo['lon'])
+            if 14 <= lat <= 33 and -119 <= lon <= -86:
+                return (lat, lon), 'ciudad_geocodificada', ''
+        except (KeyError, TypeError, ValueError):
+            pass
+    return fallback, 'centro_estatal', (
+        f'No se pudo localizar «{city}, {state}». La distancia se estimó desde el centro geográfico del estado; '
+        'verifica el transporte o corrige la ciudad de origen.'
+    )
+
+
 def _hotel_nightly_range(state, municipality=''):
     """Rango presupuestario genérico por habitación/noche; no es tarifa de proveedor."""
     premium_states = {
@@ -268,7 +294,7 @@ def generate(db, tid, p, points, center, rows, options=None, google_restaurants=
                 'Estimación de TravelPlanner Flex, no cotización, tarifa ni boleto confirmado; '
                 'el precio real depende de fecha, operador, disponibilidad, equipaje y anticipación.'
             ) if km is not None and unit > 0 else (
-                'No se asignó precio automático porque la distancia es demasiado corta o no pudo calcularse. '
+                'TARIFA_PENDIENTE: No se asignó precio automático porque la distancia es demasiado corta o no pudo calcularse. '
                 'Verifica aeropuertos/ruta con un proveedor y captura una cotización antes de incluirla en el presupuesto.'
             )
             cur = db.execute(
@@ -281,7 +307,8 @@ def generate(db, tid, p, points, center, rows, options=None, google_restaurants=
                 'personas': passenger_count, 'base': range_basis,
                 'precio_minimo_unitario': low_unit, 'precio_estimado_unitario': unit,
                 'precio_maximo_unitario': high_unit, 'total_minimo': low_total,
-                'total_estimado': total, 'total_maximo': high_total
+                'total_estimado': total, 'total_maximo': high_total,
+                'tarifa_pendiente': not (km is not None and unit > 0)
             }
             tr = db.execute(
                 'INSERT INTO transporte(id_viaje,tipo,origen,destino,fecha_hora_salida,fecha_hora_llegada,costo,num_reservacion,proveedor,detalle_tarifa) VALUES (?,?,?,?,?,?,?,?,?,?)',
