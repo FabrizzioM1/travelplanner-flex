@@ -4,7 +4,7 @@
 'use strict';
 const TP31 = (() => {
  const GEO = {"Aguascalientes": [21.8853, -102.2916], "Baja California": [32.5149, -117.0382], "Baja California Sur": [22.8905, -109.9167], "Campeche": [19.8301, -90.5349], "Chiapas": [16.7516, -93.1029], "Chihuahua": [28.6353, -106.0889], "Ciudad de México": [19.4326, -99.1332], "Coahuila": [25.4383, -100.9737], "Colima": [19.2452, -103.7241], "Durango": [24.0277, -104.6532], "Estado de México": [19.257, -99.6557], "Guanajuato": [21.019, -101.2574], "Guerrero": [16.8531, -99.8237], "Hidalgo": [20.1011, -98.7591], "Jalisco": [20.6597, -103.3496], "Michoacán": [19.7008, -101.1844], "Morelos": [18.9242, -99.2216], "Nayarit": [21.5042, -104.8946], "Nuevo León": [25.6866, -100.3161], "Oaxaca": [17.0654, -96.7237], "Puebla": [19.0414, -98.2063], "Querétaro": [20.5888, -100.3899], "Quintana Roo": [21.1619, -86.8515], "San Luis Potosí": [22.1565, -100.9855], "Sinaloa": [23.2494, -106.4111], "Sonora": [29.0729, -110.9559], "Tabasco": [17.9895, -92.9475], "Tamaulipas": [23.7369, -99.1411], "Tlaxcala": [19.3139, -98.2404], "Veracruz": [19.1738, -96.1342], "Yucatán": [20.9674, -89.5926], "Zacatecas": [22.7709, -102.5832]};
- const status = {mode:'', options:[], date:'', old:null, kind:'', origin:'', originTripId:null, lastTicketType:'', search:'', replaceId:null};
+ const status = {mode:'', options:[], date:'', old:null, kind:'', origin:'', originTripId:null, lastTicketType:'', search:'', replaceId:null, googlePlaces:[]};
  const m=n=>money(n);
  const safe=s=>esc(s);
  const midpoint=(lo,hi)=>Math.round(((Number(lo)+Number(hi))/2)/10)*10;
@@ -131,24 +131,67 @@ const TP31 = (() => {
   const wrapper=document.querySelector('.modal .v31-options');
   if(wrapper){
    const btn=document.createElement('button');btn.type='button';btn.className='btn outline v31-real-food-button';btn.dataset.action='v31-restaurants';
-   btn.textContent='🔎 Buscar restaurantes registrados cerca de '+place;
+   btn.textContent='🔎 Buscar restaurantes reales en Google Maps';
    wrapper.before(btn);
   }
  }
  async function nearbyRestaurants(){
-  // Use the location of an activity in the selected day when it is known.
-  // Do not pretend that the geographical centre of a state is the traveller's location.
+  const pickedDay=v3Day();
+  const site=(pickedDay?.actividades||[]).find(a=>a.lat!=null&&a.lon!=null&&Number.isFinite(Number(a.lat))&&Number.isFinite(Number(a.lon)));
+  const near=site?' cerca de '+site.nombre:' en '+t().destino;
+  showModal('Buscando restaurantes', '<p class="modal-sub">Consultando Google Maps'+safe(near)+'…</p><div class="v3-muted-box">Se mostrarán establecimientos reales. Google Places no proporciona necesariamente precios de menú, disponibilidad de mesas ni reservaciones.</div>',true);
+  const params=new URLSearchParams({destino:t().destino});
+  if(site){params.set('lat',site.lat);params.set('lon',site.lon);params.set('q','restaurantes y cafeterías cerca de '+site.nombre);}
+  try{
+   const res=await api('/api/google-places/search?'+params.toString());
+   const places=res.resultados||[];
+   if(places.length){
+    status.googlePlaces=places;
+    const cards=places.map((p,i)=>`<article class="v50-google-place"><div class="v50-google-place-main"><span class="v50-google-icon">🍽</span><div class="v50-google-place-copy"><strong>${safe(p.nombre)}</strong><small>${safe(p.tipo||'Establecimiento')}</small><p>${safe(p.direccion||'Dirección no disponible')}</p></div></div><div class="v50-google-place-actions"><a href="${safe(p.google_maps_url)}" target="_blank" rel="noopener noreferrer">Ver en Google Maps ↗</a><button type="button" class="btn primary sm" data-action="v31-google-add" data-index="${i}">+ Agregar a mi itinerario</button></div></article>`).join('');
+    showModal('Restaurantes encontrados en Google Maps',`<p class="modal-sub">${places.length} resultados para ${safe(t().destino)}. Selecciona uno para agregarlo al día actual.</p><div class="v50-google-results">${cards}</div><div class="v50-google-attribution" translate="no">Google Maps</div><p class="v50-google-disclosure">${safe(res.aviso||'Resultados proporcionados por Google Maps.')}</p><p class="v50-google-disclosure"><a href="https://support.google.com/local-listings/answer/9851099" target="_blank" rel="noopener noreferrer">Cómo Google obtiene y utiliza la información de las fichas ↗</a></p><div class="form-actions"><button type="button" class="btn outline" data-action="v31-back">Volver</button><button type="button" class="btn soft" data-action="v31-osm-fallback">Ver alternativa OpenStreetMap</button></div>`,true);
+    return;
+   }
+   await osmRestaurantsFallback('Google Maps no devolvió resultados para este destino.');
+  }catch(err){
+   await osmRestaurantsFallback(err.message||'Google Maps no está disponible en este momento.');
+  }
+ }
+ async function osmRestaurantsFallback(reason=''){
   const pickedDay=v3Day();
   const site=(pickedDay?.actividades||[]).find(a=>a.lat!=null&&a.lon!=null&&Number.isFinite(Number(a.lat))&&Number.isFinite(Number(a.lon)));
   const near=site?' cerca de '+site.nombre:' cerca de una ubicación de referencia de '+t().destino;
-  showModal('Buscando restaurantes', '<p class="modal-sub">Consultando establecimientos registrados en OpenStreetMap'+safe(near)+'…</p><div class="v3-muted-box">Si el servicio externo no responde, puedes continuar usando los presupuestos de comida y mercados del catálogo.</div>',true);
   let res;
-  try{const query='/api/opciones/restaurantes?destino='+encodeURIComponent(t().destino)+(site?'&lat='+encodeURIComponent(site.lat)+'&lon='+encodeURIComponent(site.lon):'');res=await api(query);}
-  catch(err){showModal('No se pudo consultar', '<p>El servicio externo de restaurantes no respondió.</p><button class="btn primary" data-action="v31-back">Volver a las opciones</button>',true);return}
-  const opts=(res.resultados||[]).map(r=>({name:r.nombre,desc:'Registrado como '+(r.tipo==='cafe'?'cafetería':r.tipo==='fast_food'?'comida rápida':'restaurante')+' en OpenStreetMap. '+(r.cocina?'Cocina: '+r.cocina+'. ':'')+'Rango general para presupuestar, NO precio de menú.',lo:r.min,hi:r.max,unit:'por persona · referencia',icon:'🍴',url:r.fuente}));
-  if(!opts.length){showModal('Sin resultados externos', '<p class="modal-sub">No se recibieron establecimientos verificables desde la fuente externa; esto no significa que no existan restaurantes.</p><button class="btn primary" data-action="v31-back">Ver mercados y otras opciones</button>',true);return}
-  show('Restaurantes registrados'+near,opts,'meal',res.aviso||'Nombres tomados de OpenStreetMap; verifica horarios, ubicación y menú antes de visitar.');
+  try{
+   const query='/api/opciones/restaurantes?destino='+encodeURIComponent(t().destino)+(site?'&lat='+encodeURIComponent(site.lat)+'&lon='+encodeURIComponent(site.lon):'');
+   res=await api(query);
+  }catch(err){showModal('No se pudo consultar',`<p class="modal-sub">${safe(reason||err.message||'Los servicios externos no respondieron.')}</p><p>Intenta de nuevo más tarde o abre Google Maps para buscar establecimientos.</p><button class="btn primary" data-action="v31-back">Volver a las opciones</button>`,true);return;}
+  const opts=(res.resultados||[]).map(r=>({name:r.nombre,desc:'Registrado en OpenStreetMap. '+(r.cocina?'Cocina: '+r.cocina+'. ':'')+'No se consultan menús, tarifas ni disponibilidad.',lo:r.min,hi:r.max,unit:'referencia general por persona',icon:'🍴',url:r.fuente}));
+  if(!opts.length){showModal('Sin resultados externos',`<p class="modal-sub">${safe(reason)}</p><p>No se recibieron establecimientos verificables desde Google Maps ni OpenStreetMap. Esto no significa que no existan restaurantes.</p><button class="btn primary" data-action="v31-back">Volver a las opciones</button>`,true);return;}
+  show('Restaurantes registrados en OpenStreetMap'+near,opts,'meal',(reason?reason+' ':'')+(res.aviso||'Nombres registrados en OpenStreetMap; verifica horarios, ubicación y menú antes de visitar.'));
  }
+ async function addGoogleRestaurant(index){
+  const place=status.googlePlaces[Number(index)];
+  const day=v3Day();
+  if(!place||!place.id)throw Error('El establecimiento seleccionado ya no está disponible. Vuelve a buscarlo.');
+  if(!day?.id_itinerario)throw Error('Primero crea o selecciona un día del itinerario.');
+  await api('/api/actividad',{method:'POST',body:{
+   id_itinerario:day.id_itinerario,
+   nombre:'Restaurante guardado desde Google Maps',
+   hora_inicio:'14:00',duracion_min:90,
+   lugar:'google_place_id:'+place.id,
+   costo_estimado:0,categoria:'Gastronomía',estado:'planeada'
+  }});
+  status.googlePlaces=[];
+  closeModal();
+  await v3Refresh();
+  toast('Restaurante agregado al día actual. El precio del menú queda pendiente de confirmar.');
+ }
+ async function showGoogleRestaurantDetails(placeId){
+  const result=await api('/api/google-places/details?place_id='+encodeURIComponent(placeId));
+  const p=result.lugar;
+  showModal('Ficha del restaurante',`<div class="v50-google-detail"><span class="v50-google-icon">🍽</span><h3>${safe(p.nombre)}</h3><p>${safe(p.tipo||'Establecimiento')}</p><p>${safe(p.direccion||'Dirección no disponible')}</p><a class="btn primary" href="${safe(p.google_maps_url)}" target="_blank" rel="noopener noreferrer">Abrir en Google Maps ↗</a><div class="v50-google-attribution" translate="no">Google Maps</div></div><p class="v50-google-disclosure">El precio del menú y la disponibilidad de mesas deben confirmarse directamente con el establecimiento.</p>`,true);
+ }
+
  function activities(placeId=null){
   status.kind='actividad';status.old=null;
   const focus=placeId?state.catalog.find(p=>p.id_lugar===placeId):null;
@@ -240,6 +283,9 @@ const TP31 = (() => {
   if(action==='v31-pick')return pick(el.dataset.id);
   if(action==='v31-replace-hotel')return hotels(Number(el.dataset.id));
   if(action==='v31-restaurants')return await nearbyRestaurants();
+  if(action==='v31-osm-fallback')return await osmRestaurantsFallback('Alternativa de búsqueda solicitada.');
+  if(action==='v31-google-add')return await addGoogleRestaurant(el.dataset.index);
+  if(action==='v31-google-details')return await showGoogleRestaurantDetails(el.dataset.placeId);
   if(action==='v31-back'){
     if(status.mode==='ticket')ticket(status.kind);
     else if(status.mode==='meal')meals(status.old);
