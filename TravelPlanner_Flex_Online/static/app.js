@@ -112,7 +112,7 @@ async function hydrateGoogleMealNames(){
    });
   }catch(_){
    nodes.filter(n=>n.dataset.placeId===id&&n.isConnected).forEach(n=>{
-    if(n.hasAttribute('data-google-place-name')&&(!n.textContent||n.textContent.includes('Consultando')))n.textContent='Restaurante guardado desde Google Maps';
+    if(n.hasAttribute('data-google-place-name')&&(!n.textContent||n.textContent.includes('Consultando')))n.textContent=n.dataset.googlePlaceKind==='hotel'?'Hotel sugerido en Google Maps':'Restaurante guardado desde Google Maps';
     if(n.hasAttribute('data-google-place-price'))n.textContent='Rango de precios no disponible en Google Maps';
    });
   }
@@ -237,8 +237,20 @@ function agenda(){if(!trip())return header('ITINERARIO','Organiza tus días','')
  </section>`}
 function providerHotelChildren(h){try{const d=JSON.parse(h.detalle_tarifa||'{}');return Number(d.ninos)>0?` · ${Number(d.ninos)} niño(s)`:''}catch(_){return ''}}
 function providerReturnInfo(t){try{const d=JSON.parse(t.detalle_tarifa||'{}');if(d.regreso_salida)return `<p>Regreso: ${esc(String(d.regreso_salida).replace('T',' '))}${d.regreso_llegada?' · llegada '+esc(String(d.regreso_llegada).replace('T',' ')):''}</p>`;if(d.fecha_regreso)return `<p>Fecha de regreso: ${dateES(d.fecha_regreso)}</p>`;}catch(_){}return ''}
+function v3HotelReservationCard(h){
+ const placeId=v3GooglePlaceId(h.direccion);
+ const name=placeId?`<span data-google-place-name data-google-place-kind="hotel" data-place-id="${esc(placeId)}">Consultando hotel en Google Maps…</span>`:esc(h.nombre);
+ const address=placeId?'Ubicación disponible en Google Maps':esc(h.direccion||'Sin dirección');
+ const mapLink=placeId?`<a href="https://www.google.com/maps/search/?api=1&query_place_id=${encodeURIComponent(placeId)}" target="_blank" rel="noopener noreferrer">Ver hotel en Google Maps ↗</a>`:'';
+ return `<div class="card reservation"><div class="detail"><div class="row"><h4>${name}</h4>${tag(h.estado,h.estado==='pendiente'?'ochre':'')}</div><p>📍 ${address} · ${dateES(h.fecha_entrada)} → ${dateES(h.fecha_salida)}</p><p>Precio total de estancia: ${money(h.costo)} · ${h.habitaciones||1} habitación(es) · ${(h.proveedor||h.detalle_tarifa)?(h.adultos||trip().num_viajeros):trip().num_viajeros} adulto(s)${providerHotelChildren(h)}</p>${placeId?'<p class="tiny muted">Sugerencia de establecimiento; disponibilidad y tarifa no consultadas.</p>':''}${h.proveedor?`<p class="tiny muted">Cotizado con ${esc(h.proveedor)}${h.cotizado_en?' · '+esc(h.cotizado_en):''} · ${h.estado==='pendiente'?'Cotización pendiente, no reservada':'Estado: '+esc(h.estado)}</p>`:''}${mapLink}${h.url_proveedor?`<a href="${esc(h.url_proveedor)}" target="_blank" rel="noopener noreferrer">Ver proveedor ↗</a>`:''}<p>Folio de reservación: ${esc(h.num_reservacion||'Pendiente')}</p></div><div class="actions"><button class="btn sm outline" data-action="edit-hostel" data-id="${h.id_hospedaje}">Editar</button><button class="btn sm warn" data-action="delete-item" data-table="hospedaje" data-id="${h.id_hospedaje}">Eliminar</button></div></div>`;
+}
+function v3HotelGroupItem(h){
+ const placeId=v3GooglePlaceId(h.direccion);
+ const label=placeId?`<span data-google-place-name data-google-place-kind="hotel" data-place-id="${esc(placeId)}">Hotel sugerido en Google Maps</span>`:esc('Hospedaje: '+h.nombre);
+ return `<div class="v3-cost-line"><div><strong>${label}</strong><small>Costo total de estancia, contado una sola vez · ${h.costo>0?'importe registrado':'precio pendiente de cotizar'}</small></div><span>${money(h.costo)}</span><button class="v3-icon-btn" data-action="edit-hostel" data-id="${h.id_hospedaje}" aria-label="Editar hospedaje">✎ Editar</button><button class="v3-icon-btn" data-action="delete-item" data-table="hospedaje" data-id="${h.id_hospedaje}" aria-label="Eliminar hospedaje">×</button></div>`;
+}
 function reservations(){if(!trip())return header('RESERVACIONES','Hospedaje y transporte','')+empty();let d=state.detail;return header('COTIZA · COMPARA · GUARDA','Hospedaje y transporte','Consulta cotizaciones reales cuando el proveedor esté conectado. Guardar aquí no compra ni confirma una reserva.',`<div class="btn-group"><button class="btn primary" data-action="v43-flights">✈ Buscar vuelos reales</button><button class="btn outline" data-action="v43-hotels">⌂ Buscar hoteles reales</button><button class="btn outline" data-action="v43-buses">🚌 Consultar autobuses</button></div>`)+
- `<section class="section"><div class="section-heading"><h3>🏠 Hospedajes</h3><button class="btn primary sm" data-action="add-hostel">+ Hospedaje manual</button></div>${d.hospedajes.length?d.hospedajes.map(h=>`<div class="card reservation"><div class="detail"><div class="row"><h4>${esc(h.nombre)}</h4>${tag(h.estado,h.estado==='pendiente'?'ochre':'')}</div><p>📍 ${esc(h.direccion||'Sin dirección')} · ${dateES(h.fecha_entrada)} → ${dateES(h.fecha_salida)}</p><p>Precio total de estancia: ${money(h.costo)} · ${h.habitaciones||1} habitación(es) · ${(h.proveedor||h.detalle_tarifa)?(h.adultos||trip().num_viajeros):trip().num_viajeros} adulto(s)${providerHotelChildren(h)}</p>${h.proveedor?`<p class="tiny muted">Cotizado con ${esc(h.proveedor)}${h.cotizado_en?' · '+esc(h.cotizado_en):''} · ${h.estado==='pendiente'?'Cotización pendiente, no reservada':'Estado: '+esc(h.estado)}</p>`:''}${h.url_proveedor?`<a href="${esc(h.url_proveedor)}" target="_blank" rel="noopener noreferrer">Ver ubicación / proveedor ↗</a>`:''}<p>Folio de reservación: ${esc(h.num_reservacion||'Pendiente')}</p></div><div class="actions"><button class="btn sm outline" data-action="edit-hostel" data-id="${h.id_hospedaje}">Editar</button><button class="btn sm warn" data-action="delete-item" data-table="hospedaje" data-id="${h.id_hospedaje}">Eliminar</button></div></div>`).join(''):`<div class="empty">Aún no hay hospedajes. Busca hoteles reales o agrega uno manualmente.</div>`}</section>
+ `<section class="section"><div class="section-heading"><h3>🏠 Hospedajes</h3><button class="btn primary sm" data-action="add-hostel">+ Hospedaje manual</button></div>${d.hospedajes.length?d.hospedajes.map(h=>v3HotelReservationCard(h)).join(''):`<div class="empty">Aún no hay hospedajes. Busca hoteles reales o agrega uno manualmente.</div>`}</section>
  <section class="section"><div class="section-heading"><h3>✈ Transportes</h3><button class="btn primary sm" data-action="add-transport">+ Transporte manual</button></div>${d.transportes.length?d.transportes.map(t=>`<div class="card reservation"><div class="detail"><h4>${esc(t.tipo).toUpperCase()} · ${esc(t.origen)} → ${esc(t.destino)}</h4><p>Salida: ${esc((t.fecha_hora_salida||'').replace('T',' '))} · Llegada: ${esc((t.fecha_hora_llegada||'Pendiente').replace('T',' '))}</p>${providerReturnInfo(t)}<p>Precio total para el grupo: ${money(t.costo)} · Folio: ${esc(t.num_reservacion||'Pendiente')}</p>${t.proveedor?`<p class="tiny muted">Fuente: ${esc(t.proveedor)}${t.cotizado_en?' · '+esc(t.cotizado_en):''} · Cotización, no boleto comprado</p>`:''}${t.url_proveedor?`<a href="${esc(t.url_proveedor)}" target="_blank" rel="noopener noreferrer">Consultar proveedor ↗</a>`:''}</div><div class="actions"><button class="btn sm outline" data-action="edit-transport" data-id="${t.id_transporte}">Editar</button><button class="btn sm warn" data-action="delete-item" data-table="transporte" data-id="${t.id_transporte}">Eliminar</button></div></div>`).join(''):`<div class="empty">Todavía no hay transportes registrados. Consulta vuelos o autobuses reales.</div>`}</section>`}
 function finance(){if(!trip())return header('CONTROL DE COSTOS','Presupuesto y gastos','')+empty();let d=state.detail,b=d.presupuesto,limit=b.presupuesto.monto_total,used=b.gasto_real,perc=limit?Math.min(100,Math.round(used/limit*100)):0;return header('NO MÁS GASTOS SORPRESA','Tus números, a la vista','Diferenciamos costos planeados de dinero realmente gastado.',`<div class="btn-group"><button class="btn outline" data-action="edit-budget">Editar presupuesto</button><button class="btn primary" data-action="add-expense">+ Registrar gasto</button></div>`)+
  `<section class="section"><div class="grid grid-3"><div class="stat"><div class="small muted">Presupuesto total</div><div class="number">${money(limit)}</div></div><div class="stat"><div class="small muted">Gastos reales</div><div class="number">${money(used)}</div></div><div class="stat ${b.saldo<0?'danger':'emph'}"><div class="small muted">Saldo disponible</div><div class="number">${money(b.saldo)}</div></div></div><div class="card card-pad" style="margin-top:15px"><div class="row between"><h4>Presupuesto utilizado</h4><strong>${b.porcentaje}%</strong></div><div class="progress"><span style="width:${perc}%;background:${b.saldo<0?'#d65f55':'#128c86'}"></span></div><p class="tiny muted">Gasto real, no las estimaciones de actividades ni reservaciones.</p></div></section>
@@ -756,7 +768,7 @@ const suggestions=state.catalog.filter(l=>l.ciudad===t.destino&&classifyPlace(l)
  .filter(l=>selectedMunicipality==='Todos'||String(l.etiquetas||'').includes('Municipio '+selectedMunicipality))
  .filter(l=>!day.actividades.some(a=>a.lugar_id===l.id_lugar)).slice(0,6);
 const otherLines=[...other.filter(x=>!x.vinculado).map(x=>v3GroupItem('concepto',x.nombre,x.total,x.id_concepto,PLANNER_TYPES[x.tipo]?.[0]||x.tipo)),
- ...day.hospedajes.map(x=>v3GroupItem('hospedaje','Hospedaje: '+x.nombre,x.costo,x.id_hospedaje,'Costo de estancia total, contado una sola vez')),
+ ...day.hospedajes.map(x=>v3HotelGroupItem(x)),
  ...day.transportes.map(x=>v3GroupItem('transporte','Transporte: '+x.origen+' → '+x.destino,x.costo,x.id_transporte,(x.fecha_hora_salida||'').slice(11,16)+' · Monto total del traslado'))];
 return `<div class="v3-shell"><div class="v3-trip-heading"><div><button class="v3-back" data-nav="inicio">← Mis viajes</button><span class="v3-kicker">PLANIFICACIÓN DEL VIAJE</span><h1>${esc(t.nombre)}</h1><p>${esc(t.destino)} · ${dateES(t.fecha_inicio)} – ${dateES(t.fecha_fin)} · ${t.num_viajeros} viajeros</p></div><div class="v34-trip-buttons"><button class="btn outline" data-action="edit-trip" data-id="${t.id_viaje}">✎ Editar viaje</button><button class="btn outline" data-action="weather">☂ Verificar clima</button><button class="btn primary" data-nav="resumen">Ver resumen →</button></div></div>
 ${String(t.notas||'').startsWith('[TP4:')?'<div class="v4-info">Borrador de planificación: horarios y precios orientativos. Revisa campos pendientes y disponibilidad antes de viajar.</div>':''}<div class="v3-steps"><span class="active">1 · Organizar días</span><span>2 · Revisar costos</span><span>3 · Compartir PDF</span></div>
@@ -862,9 +874,39 @@ init();
 function v4AutoForm(){
  const opts=state.destinations.map(x=>`<option value="${esc(x)}" ${x===(state.exploreDestination||'Veracruz')?'selected':''}>${esc(x)}</option>`).join('');
  const start=new Date(Date.now()+86400000).toISOString().slice(0,10),end=new Date(Date.now()+4*86400000).toISOString().slice(0,10);
- showModal('Generar itinerario automático',`<p class="modal-sub">Crea un borrador editable con tres comidas por día, actividades, hotel y transporte de ida y regreso. Precios y horarios son orientativos; no se realizan compras.</p><form id="v4-auto-form"><div class="form-grid">${input('nombre','Nombre del viaje','text','Mi próxima aventura',true)}<div class="field"><label>Estado de destino</label><select id="v4-destino" name="destino" required>${opts}</select></div><div class="field"><label>Municipio / alcaldía (opcional)</label><select name="municipio" id="v4-municipio"><option value="">Sin municipio específico</option></select><small id="v4-municipio-status">Consultando catálogo…</small></div><div class="field"><label>Estado de origen</label><select name="origen_estado" required>${opts}</select></div>${input('origen_ciudad','Ciudad de origen (opcional)','text','')}${input('fecha_inicio','Fecha de inicio','date',start,true)}${input('fecha_fin','Fecha de regreso','date',end,true)}${input('num_viajeros','Número de viajeros','number',1,true,'max="100"')}<div class="field"><label>Transporte principal</label><select name="medio"><option value="autobus">Autobús</option><option value="avion">Avión</option><option value="auto">Auto</option></select></div>${input('integrantes','Nombres de integrantes (uno por línea, opcional)','textarea','')}${input('notas','Notas (opcional)','textarea','')}</div><div class="v4-info">El sistema busca sitios documentados. Si no hay resultados, deja opciones pendientes de elegir en vez de inventar establecimientos. Las tarifas son presupuestos de referencia, no cotizaciones.</div><div class="form-actions"><button type="button" class="btn outline" data-action="close">Cancelar</button><button type="submit" class="btn primary">✦ Generar itinerario</button></div></form>`,true);
+ const activityOptions=['Todas','Naturaleza','Cultura','Gastronomía','Pescar','Senderismo','Bucear','Kayak','Acampar','Playas','Compras','Museos','Artesanías','Fotografía','Ciclismo'].map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('');
+ const check=(name,label,help,checked=true)=>`<label class="v504-auto-check"><input type="checkbox" name="${name}" value="1" ${checked?'checked':''}><span><strong>${label}</strong><small>${help}</small></span></label>`;
+ showModal('Generar itinerario automático',`<p class="modal-sub">Personaliza qué servicios quieres incluir. El resultado será un borrador editable: no compra boletos ni confirma hoteles o restaurantes.</p>
+ <form id="v4-auto-form">
+ <div class="form-grid">
+ ${input('nombre','Nombre del viaje','text','Mi próxima aventura',true)}
+ <div class="field"><label>Estado de destino</label><select id="v4-destino" name="destino" required>${opts}</select></div>
+ <div class="field"><label>Municipio / alcaldía (opcional)</label><select name="municipio" id="v4-municipio"><option value="">Sin municipio específico</option></select><small id="v4-municipio-status">Consultando catálogo…</small></div>
+ <div class="field"><label>Estado de origen</label><select name="origen_estado" required>${opts}</select></div>
+ ${input('origen_ciudad','Ciudad de origen (opcional)','text','')}
+ ${input('fecha_inicio','Fecha de inicio','date',start,true)}
+ ${input('fecha_fin','Fecha de regreso','date',end,true)}
+ ${input('num_viajeros','Número de viajeros','number',1,true,'max="100"')}
+ <div class="field"><label>Transporte principal</label><select name="medio"><option value="autobus">Autobús</option><option value="avion">Avión</option><option value="auto">Automóvil</option></select><small>El costo generado será una estimación, no una tarifa real.</small></div>
+ ${input('integrantes','Nombres de integrantes (uno por línea, opcional)','textarea','')}
+ ${input('notas','Notas adicionales (opcional)','textarea','')}
+ </div>
+ <div class="v504-auto-options">
+ <h3>¿Qué quieres que incluya tu itinerario?</h3>
+ ${check('incluir_transporte','Transporte de ida y regreso','Agregar trayectos según el medio seleccionado. Costos orientativos.')}
+ ${check('incluir_hospedaje','Hospedaje','Agregar un hotel sugerido de Google Maps o dejarlo pendiente de cotizar.')}
+ <div class="field v504-auto-subfield"><label>Fuente para sugerir hospedaje</label><select name="fuente_hospedaje"><option value="google">Buscar establecimiento en Google Maps</option><option value="pendiente">Dejar hospedaje pendiente de elegir</option></select><small>Google Maps no confirma habitaciones, disponibilidad ni tarifas.</small></div>
+ ${check('incluir_comidas','Desayuno, comida y cena','Agregar las tres comidas en cada día, con horario editable.')}
+ <div class="field v504-auto-subfield"><label>¿De dónde tomar los restaurantes?</label><select name="fuente_restaurantes"><option value="google">Restaurantes reales de Google Maps</option><option value="catalogo">Restaurantes del catálogo de TravelPlanner</option></select><small>Google Maps puede devolver nombres y fichas; el precio solo aparece si el proveedor lo informa.</small></div>
+ ${check('incluir_actividades','Actividades y lugares turísticos','Distribuir sugerencias del catálogo por día y horario.')}
+ <div class="field v504-auto-subfield"><label>Tipo de actividades preferidas</label><select name="preferencia_actividades">${activityOptions}</select></div>
+ </div>
+ <div class="v4-info">Si Google Maps u otra fuente no responde, el generador intentará usar el catálogo local. Los hoteles quedan pendientes de cotizar; los vuelos y autobuses no son boletos comprados ni ofertas en tiempo real.</div>
+ <div class="form-actions"><button type="button" class="btn outline" data-action="close">Cancelar</button><button type="submit" class="btn primary">✦ Generar itinerario</button></div>
+ </form>`,true);
  v4AutoMunicipios($('#v4-destino').value);
 }
+
 async function v41ManualMunicipios(region,selected=''){
  const field=$('#v41-manual-municipio'),status=$('#v41-manual-status');if(!field||!status)return;
  field.innerHTML='<option value="">Sin municipio específico</option>';status.textContent='Cargando municipios…';
@@ -875,12 +917,25 @@ async function v4AutoMunicipios(region){
  try{const d=await api('/api/municipios-mexico?estado='+encodeURIComponent(region));if($('#v4-destino')?.value!==region)return;field.innerHTML='<option value="">Sin municipio específico</option>'+(d.municipios||[]).map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join('');$('#v4-municipio-status').textContent=(d.municipios||[]).length+' municipios y alcaldías disponibles.';}catch(e){if($('#v4-destino')?.value===region)$('#v4-municipio-status').textContent='No se pudo cargar el catálogo; vuelve a abrir el formulario.';}
 }
 async function v4SubmitAuto(form){
- const btn=form.querySelector('[type=submit]');if(btn.disabled)return;const data=Object.fromEntries(new FormData(form));data.num_viajeros=Number(data.num_viajeros);data.integrantes=data.integrantes.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
- if(!Number.isInteger(data.num_viajeros)||data.num_viajeros<1||data.num_viajeros>100||data.integrantes.length>data.num_viajeros||data.fecha_inicio>data.fecha_fin){toast('Revisa fechas y número de integrantes.',true);return;}
- btn.disabled=true;btn.textContent='Generando viaje…';
- try{const result=await api('/api/viajes/automatico',{method:'POST',body:data});closeModal();await loadTrips(result.id_viaje);state.dayIndex=0;go('planificar');toast(result.fuentes?.pendientes?'Itinerario creado; revisa opciones y tarifas pendientes.':'Itinerario creado. Puedes editar todas las opciones.');}
- catch(e){fail(e);btn.disabled=false;btn.textContent='✦ Generar itinerario';}
+ const btn=form.querySelector('[type=submit]');if(btn.disabled)return;
+ const data=Object.fromEntries(new FormData(form).entries());
+ data.num_viajeros=Number(data.num_viajeros);
+ data.integrantes=String(data.integrantes||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ for(const name of ['incluir_transporte','incluir_hospedaje','incluir_comidas','incluir_actividades']){
+  data[name]=Boolean(form.elements[name]?.checked);
+ }
+ if(!Number.isInteger(data.num_viajeros)||data.num_viajeros<1||data.num_viajeros>100||data.integrantes.length>data.num_viajeros||!data.fecha_inicio||!data.fecha_fin||data.fecha_inicio>data.fecha_fin){toast('Revisa las fechas, el número de viajeros y los integrantes.',true);return;}
+ if(!data.incluir_comidas&&!data.incluir_actividades&&!data.incluir_hospedaje&&!data.incluir_transporte){toast('Selecciona al menos un elemento para generar el itinerario.',true);return;}
+ btn.disabled=true;btn.textContent='Generando itinerario…';
+ try{
+  const result=await api('/api/viajes/automatico',{method:'POST',body:data});
+  closeModal();await loadTrips(result.id_viaje);state.dayIndex=0;go('planificar');
+  const warnings=result.fuentes?.avisos||[];
+  toast(warnings.length?'Itinerario creado. '+warnings[0]:'Itinerario creado. Puedes editar comidas, actividades y servicios pendientes.');
+  if(warnings.length)console.warn('TravelPlanner Flex · avisos del generador:',warnings);
+ }catch(e){fail(e);btn.disabled=false;btn.textContent='✦ Generar itinerario';}
 }
+
 
 function v4PlainNotes(value){const note=String(value||'');return note.startsWith('[TP4:')&&note.includes(']\n')?note.slice(note.indexOf(']\n')+2):note;}
 function v4WeatherLabel(code){if(code==null)return 'Sin datos';if(code===0)return 'Despejado';if(code<=3)return 'Parcialmente nublado / nublado';if(code<=48)return 'Niebla';if(code<=57)return 'Llovizna';if(code<=67)return 'Lluvia';if(code<=77)return 'Nieve';if(code<=86)return 'Chubascos';return 'Tormenta';}
