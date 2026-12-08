@@ -41,7 +41,8 @@ from municipios_mexico import STATES, ACTIVITIES, get_municipalities, valid_name
 from municipios_mexico import municipal_ideas, canonical_municipality
 from catalogo_municipal_v41 import local_municipal_points
 from importar_sic_v42 import download as download_sic
-from clima_v4 import forecast
+from clima_v4 import forecast, geocode_location
+from cotizaciones_v43 import hotel_quote_amount, group_transport_total, provider_url, validate_hotel_occupancy
 from generador_viajes_v4 import generate
 from flask import Flask, g, jsonify, request, send_from_directory, session
 from planificador_v3 import create_plan_schema, ensure_trip_plan, reconcile_trip_plan, cancel_trip_participant, set_ticket_link, register_planner, calculated_plan
@@ -255,8 +256,8 @@ PK_MAP = {
 }
 
 ENTITY = {
- "hospedaje": ("hospedaje", "id_hospedaje", ["id_viaje","nombre","direccion","fecha_entrada","fecha_salida","costo","num_reservacion","estado"]),
- "transporte": ("transporte", "id_transporte", ["id_viaje","tipo","origen","destino","fecha_hora_salida","fecha_hora_llegada","costo","num_reservacion"]),
+ "hospedaje": ("hospedaje", "id_hospedaje", ["id_viaje","nombre","direccion","fecha_entrada","fecha_salida","costo","num_reservacion","estado","proveedor","url_proveedor","habitaciones","adultos","precio_por_habitacion","moneda","cotizado_en","oferta_id","detalle_tarifa"]),
+ "transporte": ("transporte", "id_transporte", ["id_viaje","tipo","origen","destino","fecha_hora_salida","fecha_hora_llegada","costo","num_reservacion","proveedor","url_proveedor","moneda","cotizado_en","oferta_id","detalle_tarifa"]),
  "itinerario": ("itinerario", "id_itinerario", ["id_viaje","fecha","titulo","descripcion"]),
  "actividad": ("actividad", "id_actividad", ["id_itinerario","nombre","hora_inicio","duracion_min","lugar","costo_estimado","categoria","lugar_id","estado"]),
  "gasto": ("gasto", "id_gasto", ["id_viaje","concepto","monto","moneda","fecha","categoria","metodo_pago","id_pagador","compartido"]),
@@ -349,6 +350,40 @@ def rows(db, sql, params=()):
 def row(db,sql,params=()):
     r=db.execute(sql,params).fetchone();return _plain_record(r) if r else None
 
+QUOTE_COLUMNS = {
+    'hospedaje': {
+        'proveedor': "TEXT NOT NULL DEFAULT ''",
+        'url_proveedor': "TEXT NOT NULL DEFAULT ''",
+        'habitaciones': 'INTEGER NOT NULL DEFAULT 1',
+        'adultos': 'INTEGER NOT NULL DEFAULT 1',
+        'precio_por_habitacion': 'DOUBLE PRECISION NOT NULL DEFAULT 0' if DATABASE_URL else 'REAL NOT NULL DEFAULT 0',
+        'moneda': "TEXT NOT NULL DEFAULT 'MXN'",
+        'cotizado_en': "TEXT NOT NULL DEFAULT ''",
+        'oferta_id': "TEXT NOT NULL DEFAULT ''",
+        'detalle_tarifa': "TEXT NOT NULL DEFAULT ''",
+    },
+    'transporte': {
+        'proveedor': "TEXT NOT NULL DEFAULT ''",
+        'url_proveedor': "TEXT NOT NULL DEFAULT ''",
+        'moneda': "TEXT NOT NULL DEFAULT 'MXN'",
+        'cotizado_en': "TEXT NOT NULL DEFAULT ''",
+        'oferta_id': "TEXT NOT NULL DEFAULT ''",
+        'detalle_tarifa': "TEXT NOT NULL DEFAULT ''",
+    },
+}
+
+def ensure_quote_columns(db):
+    """Add quote metadata to existing lodging/transport tables; no new entities."""
+    for table, columns in QUOTE_COLUMNS.items():
+        if DATABASE_URL:
+            for name, definition in columns.items():
+                db.execute(f'ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {name} {definition}')
+        else:
+            existing = {r['name'] for r in db.execute(f'PRAGMA table_info({table})').fetchall()}
+            for name, definition in columns.items():
+                if name not in existing:
+                    db.execute(f'ALTER TABLE {table} ADD COLUMN {name} {definition}')
+
 def init_db():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with connect() as db:
@@ -378,6 +413,7 @@ def init_db():
             clave TEXT PRIMARY KEY, payload TEXT NOT NULL, actualizado TEXT NOT NULL
         )""")
         create_plan_schema(db)
+        ensure_quote_columns(db)
 
 
 def _plain_commons(value):
@@ -597,6 +633,19 @@ def validate_item(db,table,data,existing=None):
     t=owner_trip(db,table,data)
     for k in ["costo","costo_estimado","monto"]:
         if k in data:data[k]=money(data[k],k)
+    if table in ('hospedaje','transporte'):
+        for key in ('proveedor','url_proveedor','moneda','cotizado_en','oferta_id','detalle_tarifa'):
+            if key in data and data[key] is not None:
+                data[key] = str(data[key])[:12000 if key == 'detalle_tarifa' else 2000]
+        if data.get('url_proveedor') and not str(data['url_proveedor']).startswith('https://'):
+            raise UserError('El enlace del proveedor debe comenzar con https://.')
+    if table == 'hospedaje':
+        for key in ('habitaciones','adultos'):
+            if key in data:
+                try: data[key] = int(data[key])
+                except (ValueError, TypeError): raise UserError('Indica un número válido de habitaciones y adultos.')
+                if not 1 <= data[key] <= 20: raise UserError('Habitaciones y adultos deben estar entre 1 y 20.')
+        if 'precio_por_habitacion' in data: data['precio_por_habitacion'] = money(data['precio_por_habitacion'],'precio por habitación')
     if table=="hospedaje":
         required(data,["nombre","fecha_entrada","fecha_salida","estado"])
         a=date_value(data['fecha_entrada']);b=date_value(data['fecha_salida'])
@@ -1382,23 +1431,151 @@ def api_router(subpath):
               'escenario_viaje': rows(db, f'SELECT * FROM escenario_viaje WHERE id_viaje IN {trip_filter}', (uid,)),
               'lugar': rows(db, 'SELECT * FROM lugar ORDER BY ciudad,nombre'),
             }
-        return jsonify({'version':'3.3','fecha_exportacion':now(),'datos':content})
+        return jsonify({'version':'4.3','fecha_exportacion':now(),'datos':content})
 
     if path == '/api/clima' and method == 'GET':
         tid=qs.get('viaje','')
         if not tid.isdigit():raise UserError('Selecciona un viaje para consultar su clima.')
         with connect() as db:t=trip(db,int(tid))
-        state=t['destino'];lat,lon=DESTINOS[state];label='Punto de referencia de '+state
+        state_name=t['destino']; municipality=''; lat=lon=None; coords_fallback=None
+        label=state_name+', México'
         notes=t.get('notas') or ''
         if notes.startswith('[TP4:'):
             try:
                 ref=json.loads(notes.split(']\n',1)[0][5:]); coords=ref.get('coords')
-                if ref.get('estado')==state and coords and len(coords)==2 and all(isinstance(x,(float,int)) for x in coords) and 14<=coords[0]<=33 and -119<=coords[1]<=-86:
-                    lat,lon=coords;label='Punto aproximado de '+(ref.get('municipio') or 'la zona de referencia')+', '+state
-                elif ref.get('municipio') and ref.get('estado')==state:
-                    return jsonify({'clima':None,'nota':'No hay coordenadas verificables para el municipio seleccionado. No se muestra el clima de otro lugar.','ubicacion':ref['municipio']+', '+state})
+                if ref.get('estado')==state_name:
+                    municipality=str(ref.get('municipio') or '').strip()
+                    if coords and len(coords)==2 and all(isinstance(x,(float,int)) for x in coords) and 14<=coords[0]<=33 and -119<=coords[1]<=-86:
+                        coords_fallback=(float(coords[0]),float(coords[1]))
             except (ValueError,TypeError,KeyError):pass
+        # Prefer the geocoded municipality, then use the coordinates saved with the trip.
+        if municipality:
+            geo=geocode_location(municipality,state_name)
+            if geo: lat,lon=geo['lat'],geo['lon']
+        if (lat is None or lon is None) and coords_fallback:
+            lat,lon=coords_fallback
+        if (lat is None or lon is None) and not municipality:
+            if state_name in DESTINOS: lat,lon=DESTINOS[state_name]
+            else:
+                geo=geocode_location(state_name,'México')
+                if geo: lat,lon=geo['lat'],geo['lon']
+        if lat is None or lon is None:
+            message=('No se pudieron localizar coordenadas para '+municipality+'. Edita el viaje y selecciona otro municipio.' if municipality else 'No se pudieron localizar coordenadas para el destino. Edita el viaje y selecciona un municipio.')
+            return jsonify({'clima':None,'es_pronostico_real':False,'nota':message,'ubicacion':(municipality+', ' if municipality else '')+state_name})
+        label = (municipality+', ' if municipality else '')+state_name+', México'
         return jsonify(forecast(lat,lon,t['fecha_inicio'],t['fecha_fin'],label))
+
+    if path == '/api/proveedores/vuelos/guardar' and method == 'POST':
+        tid=int(p.get('viaje') or 0)
+        with connect() as db:
+            t=trip(db,tid)
+            origin=str(p.get('origen') or '').strip()[:120]
+            destination=str(p.get('destino') or '').strip()[:120]
+            departure=str(p.get('salida') or '').strip()
+            arrival=str(p.get('llegada') or '').strip()
+            return_departure=str(p.get('regreso_salida') or '').strip()
+            return_arrival=str(p.get('regreso_llegada') or '').strip()
+            airline=str(p.get('aerolinea') or '').strip()[:100]
+            flight_no=str(p.get('numero_vuelo') or '').strip()[:80]
+            provider=str(p.get('proveedor') or 'Google Flights').strip()[:80]
+            url=str(p.get('url_proveedor') or '').strip()
+            try: total=group_transport_total(money(p.get('precio_total'),'precio total del vuelo'),t['num_viajeros'])['total']
+            except ValueError as exc: raise UserError(str(exc))
+            if not origin or not destination or not departure or not airline or not url:
+                raise UserError('Indica origen, destino, salida, aerolínea y enlace del proveedor.')
+            try: url=provider_url(url)
+            except ValueError as exc: raise UserError(str(exc))
+            dep_dt=dt.datetime.fromisoformat(departure)
+            if not (date_value(t['fecha_inicio'])<=dep_dt.date()<=date_value(t['fecha_fin'])):
+                raise UserError('La salida del vuelo debe estar dentro de las fechas del viaje.')
+            if arrival and dt.datetime.fromisoformat(arrival)<dep_dt: raise UserError('La llegada no puede ser anterior a la salida.')
+            if return_departure:
+                ret_dt=dt.datetime.fromisoformat(return_departure)
+                if ret_dt < dep_dt: raise UserError('El regreso no puede ser anterior a la salida de ida.')
+                if not (date_value(t['fecha_inicio'])<=ret_dt.date()<=date_value(t['fecha_fin'])):
+                    raise UserError('El vuelo de regreso debe estar dentro de las fechas del viaje.')
+                if return_arrival and dt.datetime.fromisoformat(return_arrival)<ret_dt:
+                    raise UserError('La llegada del regreso no puede ser anterior a su salida.')
+            details={'fuente':'Precio consultado por el usuario en el proveedor','proveedor':provider,
+                     'adultos':t['num_viajeros'],'precio_total_grupo':total,'moneda':'MXN',
+                     'numero_vuelo':flight_no,'fecha_regreso':str(p.get('fecha_regreso') or ''),'regreso_salida':return_departure,'regreso_llegada':return_arrival,
+                     'cotizado_en':now(),'nota':'Precio copiado desde la página del proveedor. Cotización guardada; no es boleto emitido.'}
+            cur=db.execute('''INSERT INTO transporte
+                (id_viaje,tipo,origen,destino,fecha_hora_salida,fecha_hora_llegada,costo,num_reservacion,
+                 proveedor,url_proveedor,moneda,cotizado_en,oferta_id,detalle_tarifa)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                (tid,'avion',origin,destination,departure,arrival,total,'',provider,url,'MXN',now(),flight_no,
+                 json.dumps(details,ensure_ascii=False)[:12000]))
+            return jsonify({'ok':True,'id_transporte':cur.lastrowid,'precio_total':total,
+                            'aviso':'Precio registrado desde el proveedor. No se compró ni emitió el boleto.'}),201
+
+    if path == '/api/proveedores/hoteles/guardar' and method == 'POST':
+        tid=int(p.get('viaje') or 0)
+        with connect() as db:
+            t=trip(db,tid)
+            name=str(p.get('nombre') or '').strip()[:180]
+            address=str(p.get('direccion') or '').strip()[:500]
+            checkin=str(p.get('entrada') or t['fecha_inicio'])[:10]
+            checkout=str(p.get('salida') or t['fecha_fin'])[:10]
+            try:
+                rooms=int(p.get('habitaciones') or 1);adults=int(p.get('adultos') or t['num_viajeros']);children=int(p.get('ninos') or 0)
+                ages=[int(x.strip()) for x in str(p.get('edades_ninos') or '').split(',') if x.strip()]
+            except (ValueError,TypeError): raise UserError('Revisa habitaciones, adultos y edades de los niños.')
+            room_type=str(p.get('tipo_habitacion') or '').strip()[:300]
+            provider=str(p.get('proveedor') or 'Booking.com').strip()[:80]
+            url=str(p.get('url_proveedor') or '').strip()
+            try: hotel_amount=hotel_quote_amount(money(p.get('precio_total'),'precio total de la estancia'),rooms)
+            except ValueError as exc: raise UserError(str(exc))
+            total=hotel_amount['total']
+            if not name or not url: raise UserError('Indica el nombre del hotel y el enlace de la oferta consultada.')
+            try: url=provider_url(url)
+            except ValueError as exc: raise UserError(str(exc))
+            try: occupancy=validate_hotel_occupancy(adults,children,ages,t['num_viajeros'],rooms)
+            except ValueError as exc: raise UserError(str(exc))
+            if date_value(checkout)<=date_value(checkin): raise UserError('La salida del hotel debe ser posterior a la entrada.')
+            if date_value(checkin)<date_value(t['fecha_inicio']) or date_value(checkout)>date_value(t['fecha_fin'])+dt.timedelta(days=1):
+                raise UserError('La estancia debe coincidir con las fechas del viaje o salir como máximo al día siguiente.')
+            per_room=hotel_amount['per_room_for_stay']
+            details={'fuente':'Precio consultado por el usuario en el proveedor','proveedor':provider,
+                     'adultos':adults,'ninos':children,'edades_ninos':ages,'habitaciones':rooms,'tipo_habitacion':room_type,
+                     'precio_total_estancia':total,'precio_por_habitacion_estancia':per_room,
+                     'noches':(date_value(checkout)-date_value(checkin)).days,'moneda':'MXN','cotizado_en':now(),
+                     'nota':'El total copiado del proveedor ya corresponde a esta ocupación, número de habitaciones y estancia. No se multiplica por pasajeros ni noches.'}
+            cur=db.execute('''INSERT INTO hospedaje
+                (id_viaje,nombre,direccion,fecha_entrada,fecha_salida,costo,num_reservacion,estado,
+                 proveedor,url_proveedor,habitaciones,adultos,precio_por_habitacion,moneda,cotizado_en,oferta_id,detalle_tarifa)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                (tid,name,address,checkin,checkout,total,'','pendiente',provider,url,rooms,adults,per_room,'MXN',now(),'',json.dumps(details,ensure_ascii=False)[:12000]))
+            return jsonify({'ok':True,'id_hospedaje':cur.lastrowid,'precio_total':total,'precio_por_habitacion':per_room,
+                            'habitaciones':rooms,'noches':details['noches'],
+                            'aviso':'Precio registrado desde el proveedor. No se ha realizado una reservación ni un pago.'}),201
+
+    if path == '/api/proveedores/autobuses/guardar' and method == 'POST':
+        tid=int(p.get('viaje') or 0)
+        with connect() as db:
+            t=trip(db,tid)
+            origin=str(p.get('origen') or '').strip()[:120];destination=str(p.get('destino') or '').strip()[:120]
+            provider=str(p.get('proveedor') or 'ADO').strip()[:80]
+            departure=str(p.get('salida') or '').strip();arrival=str(p.get('llegada') or '').strip()
+            url=str(p.get('url_proveedor') or 'https://www.ado.com.mx/home').strip()
+            try: total=group_transport_total(money(p.get('precio_total'), 'precio total de autobús'),t['num_viajeros'])['total']
+            except ValueError as exc: raise UserError(str(exc))
+            if not origin or not destination or not departure: raise UserError('Indica origen, destino y fecha/hora de salida.')
+            try: url=provider_url(url)
+            except ValueError as exc: raise UserError(str(exc))
+            dep_dt=dt.datetime.fromisoformat(departure)
+            if not (date_value(t['fecha_inicio'])<=dep_dt.date()<=date_value(t['fecha_fin'])): raise UserError('La salida del autobús debe estar dentro de las fechas del viaje.')
+            if arrival and dt.datetime.fromisoformat(arrival)<dep_dt: raise UserError('La llegada no puede ser anterior a la salida.')
+            details={'fuente':'Precio consultado por el usuario en el proveedor','adultos':t['num_viajeros'],
+                     'precio_total_grupo':total,'moneda':'MXN','cotizado_en':now(),
+                     'nota':'Precio copiado desde la página del operador; no es un boleto comprado.'}
+            cur=db.execute('''INSERT INTO transporte
+                (id_viaje,tipo,origen,destino,fecha_hora_salida,fecha_hora_llegada,costo,num_reservacion,
+                 proveedor,url_proveedor,moneda,cotizado_en,oferta_id,detalle_tarifa)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                (tid,'autobus',origin,destination,departure,arrival,total,'',provider,url,'MXN',now(),'',json.dumps(details,ensure_ascii=False)))
+            return jsonify({'ok':True,'id_transporte':cur.lastrowid,'precio_total':total,
+                            'aviso':'Precio registrado desde el proveedor. No se compró ni reservó el boleto.'}),201
 
     if len(bits) >= 2 and bits[0] == 'api' and bits[1] in ENTITY:
         table = bits[1]; sqltable, pk, allowed = ENTITY[table]
