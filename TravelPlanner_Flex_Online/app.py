@@ -47,7 +47,7 @@ from generador_viajes_v4 import generate
 from flask import Flask, g, jsonify, request, send_from_directory, session
 from planificador_v3 import create_plan_schema, ensure_trip_plan, reconcile_trip_plan, cancel_trip_participant, set_ticket_link, register_planner, calculated_plan
 from restaurantes_v31 import register_restaurants
-from google_places_v50 import register_google_places
+from google_places_v50 import register_google_places, search_places_for_itinerary, PlacesProviderError
 from municipios_destacados_v32 import filas_para_catalogo, recomendaciones as recomendar_destacados
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -1169,54 +1169,167 @@ def national_points(state,municipality=''):
     return points,center,area,status
 
 
+def _auto_flag(value, default=True):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ('1', 'true', 'yes', 'on', 'si', 'sí')
+
+
 def auto_trip(p):
-    required(p,['nombre','destino','fecha_inicio','fecha_fin','origen_estado'])
-    state=p['destino']; origin_state=p['origen_estado']; mun=str(p.get('municipio','')).strip()
-    if state not in DESTINOS or origin_state not in DESTINOS:raise UserError('Estado inválido.')
-    if mun and not valid_name(mun):raise UserError('Municipio inválido.')
-    try: count=int(p.get('num_viajeros',1))
-    except (TypeError,ValueError):raise UserError('Número de viajeros inválido.')
-    start=date_value(p['fecha_inicio']);end=date_value(p['fecha_fin'])
-    if not 1<=count<=100 or not 0<=(end-start).days<60:raise UserError('Viaje de 1–60 días y 1–100 viajeros.')
-    raw_names=p.get('integrantes',[])
-    if not isinstance(raw_names,list) or len(raw_names)>count or any(not isinstance(x,str) or not x.strip() or len(x)>100 for x in raw_names):raise UserError('Revisa los nombres de integrantes.')
-    mode=p.get('medio','autobus')
-    if mode not in ('autobus','avion','auto'):raise UserError('Medio de transporte inválido.')
+    required(p, ['nombre', 'destino', 'fecha_inicio', 'fecha_fin', 'origen_estado'])
+    state = str(p['destino']).strip()
+    origin_state = str(p['origen_estado']).strip()
+    mun = str(p.get('municipio', '')).strip()
+    if state not in DESTINOS or origin_state not in DESTINOS:
+        raise UserError('Estado inválido.')
+    if mun and not valid_name(mun):
+        raise UserError('Municipio inválido.')
+    try:
+        count = int(p.get('num_viajeros', 1))
+    except (TypeError, ValueError):
+        raise UserError('Número de viajeros inválido.')
+    start = date_value(p['fecha_inicio'])
+    end = date_value(p['fecha_fin'])
+    if not 1 <= count <= 100 or not 0 <= (end - start).days < 60:
+        raise UserError('Viaje de 1–60 días y 1–100 viajeros.')
+    raw_names = p.get('integrantes', [])
+    if isinstance(raw_names, str):
+        raw_names = [x.strip() for x in raw_names.splitlines() if x.strip()]
+    if not isinstance(raw_names, list) or len(raw_names) > count or any(not isinstance(x, str) or not x.strip() or len(x) > 100 for x in raw_names):
+        raise UserError('Revisa los nombres de integrantes.')
+
+    mode = str(p.get('medio', 'autobus')).strip().lower()
+    if mode not in ('autobus', 'avion', 'auto'):
+        raise UserError('Selecciona autobús, avión o automóvil como transporte principal.')
+    include_transport = _auto_flag(p.get('incluir_transporte'), True)
+    include_hotel = _auto_flag(p.get('incluir_hospedaje'), True)
+    include_meals = _auto_flag(p.get('incluir_comidas'), True)
+    include_activities = _auto_flag(p.get('incluir_actividades'), True)
+    meal_source = str(p.get('fuente_restaurantes', 'google')).strip().lower()
+    if meal_source not in ('google', 'catalogo'):
+        meal_source = 'google'
+    hotel_source = str(p.get('fuente_hospedaje', 'pendiente')).strip().lower()
+    if hotel_source not in ('google', 'pendiente'):
+        hotel_source = 'pendiente'
+    activity_preference = str(p.get('preferencia_actividades', 'Todas')).strip()
+    if activity_preference not in ACTIVITIES:
+        activity_preference = 'Todas'
+
     if mun:
-        mun=canonical_municipality(state,mun)
-        if not mun:raise UserError('Municipio fuera del estado seleccionado.')
-    points,center,area,status=national_points(state,mun)
+        mun = canonical_municipality(state, mun)
+        if not mun:
+            raise UserError('Municipio fuera del estado seleccionado.')
+
+    # Las consultas de catálogo/OSM son auxiliares: si el proveedor no responde,
+    # el generador debe continuar con el catálogo local disponible.
+    try:
+        points, center, area, status = national_points(state, mun)
+    except Exception as exc:
+        app.logger.warning('Generador automático: consulta nacional no disponible (%s).', type(exc).__name__)
+        points, center, area, status = [], None, False, 'no-disponible'
     if mun:
-        points.extend(local_municipal_points(state,mun))
-        if not any(x['categoria'] not in ('Gastronomía','Hoteles','Compras') for x in points):
-            points.extend(sic_points_for_municipality(state,mun,'Cultura'))
-    # Catalog fallback stays geographically bounded, never claims a municipality from state alone.
+        try:
+            points.extend(local_municipal_points(state, mun))
+        except Exception as exc:
+            app.logger.warning('Generador automático: catálogo municipal no disponible (%s).', type(exc).__name__)
+        if not any(x.get('categoria') not in ('Gastronomía', 'Hoteles', 'Compras') for x in points):
+            try:
+                points.extend(sic_points_for_municipality(state, mun, 'Cultura'))
+            except Exception:
+                pass
+
+    # Fallback geográfico con los lugares locales; nunca se inventa un lugar.
     with connect() as db:
-        catalog=rows(db,'SELECT * FROM lugar WHERE ciudad=?',(state,))
+        catalog = rows(db, 'SELECT * FROM lugar WHERE ciudad=?', (state,))
     from municipios_veracruz import haversine
     for x in catalog:
-        if x.get('lat') is None or x.get('lon') is None or str(x['id_lugar']).startswith('osm_'):continue
-        if mun:
-            exact=any(normalizar_mun(tag.strip())==normalizar_mun('Municipio '+mun) for tag in str(x.get('etiquetas','')).split(';'))
-            if not exact:
-                # Reference municipality may include nearby catalog sites, never an exact boundary claim.
-                if normalizar_mun(mun)!=normalizar_mun(STATES[state][2]) or haversine(*DESTINOS[state],x['lat'],x['lon'])>12:continue
-        elif haversine(*DESTINOS[state],x['lat'],x['lon'])>25:continue
-        x['etiquetas']=str(x.get('etiquetas','')).split(';');points.append(x)
+        if x.get('lat') is None or x.get('lon') is None or str(x['id_lugar']).startswith('osm_'):
+            continue
+        try:
+            if mun:
+                exact = any(normalizar_mun(tag.strip()) == normalizar_mun('Municipio ' + mun)
+                            for tag in str(x.get('etiquetas', '')).split(';'))
+                if not exact and (normalizar_mun(mun) != normalizar_mun(STATES[state][2])
+                                  or haversine(*DESTINOS[state], x['lat'], x['lon']) > 12):
+                    continue
+            elif haversine(*DESTINOS[state], x['lat'], x['lon']) > 25:
+                continue
+            x['etiquetas'] = str(x.get('etiquetas', '')).split(';')
+            points.append(x)
+        except (TypeError, ValueError):
+            continue
+
     if not center and points:
-        center=DESTINOS[state] if mun and normalizar_mun(mun)==normalizar_mun(STATES[state][2]) else next(((x['lat'],x['lon']) for x in points if x.get('lat') is not None and x.get('lon') is not None),None)
-    _upsert_osm_lugares([x for x in points if str(x['id_lugar']).startswith(('osm_','v42_'))])
-    origin_city=str(p.get('origen_ciudad','')).strip()[:100]
-    p={**p,'municipio':mun,'origen':(origin_city+', ' if origin_city else '')+origin_state,'origin_coords':DESTINOS[origin_state],'medio':mode,'num_viajeros':count,'integrantes':[x.strip() for x in raw_names]}
-    # Persist the approximate forecast reference without a schema migration.
-    ref = {'estado':state,'municipio':mun,'coords':list(center) if center else None}
-    p['notas']='[TP4:'+json.dumps(ref,ensure_ascii=False,separators=(',',':'))+']\n'+str(p.get('notas',''))[:2000]
+        center = next(((x.get('lat'), x.get('lon')) for x in points
+                       if x.get('lat') is not None and x.get('lon') is not None), None)
+    _upsert_osm_lugares([x for x in points if str(x.get('id_lugar', '')).startswith(('osm_', 'v42_'))])
+
+    google_restaurants = []
+    google_hotels = []
+    warnings = []
+    if include_meals and meal_source == 'google':
+        try:
+            google_restaurants = search_places_for_itinerary(
+                'restaurantes y cafeterías', state, mun, center=center, include_price=True, page_size=12)
+            if not google_restaurants:
+                warnings.append('Google Maps no devolvió restaurantes; se usarán opciones del catálogo cuando existan.')
+        except PlacesProviderError as exc:
+            warnings.append('No se pudo consultar Google Maps para restaurantes: ' + str(exc))
+        except Exception as exc:
+            app.logger.warning('Generador automático: Google restaurantes (%s).', type(exc).__name__)
+            warnings.append('No se pudo consultar Google Maps para restaurantes; se intentará con el catálogo.')
+    if include_hotel and hotel_source == 'google' and (end - start).days > 0:
+        try:
+            google_hotels = search_places_for_itinerary(
+                'hoteles', state, mun, center=center, include_price=False, page_size=8)
+            if not google_hotels:
+                warnings.append('Google Maps no devolvió hoteles; el hospedaje quedará pendiente de seleccionar.')
+        except PlacesProviderError as exc:
+            warnings.append('No se pudo consultar Google Maps para hoteles: ' + str(exc))
+        except Exception as exc:
+            app.logger.warning('Generador automático: Google hoteles (%s).', type(exc).__name__)
+            warnings.append('No se pudo consultar Google Maps para hoteles; el hospedaje quedará pendiente.')
+
+    origin_city = str(p.get('origen_ciudad', '')).strip()[:100]
+    p = {
+        **p,
+        'municipio': mun,
+        'origen': (origin_city + ', ' if origin_city else '') + origin_state,
+        'origin_coords': DESTINOS[origin_state],
+        'medio': mode,
+        'num_viajeros': count,
+        'integrantes': [x.strip() for x in raw_names],
+    }
+    options = {
+        'incluir_transporte': include_transport,
+        'incluir_hospedaje': include_hotel,
+        'incluir_comidas': include_meals,
+        'incluir_actividades': include_activities,
+        'fuente_restaurantes': meal_source,
+        'fuente_hospedaje': hotel_source,
+        'preferencia_actividades': activity_preference,
+    }
+    ref = {'estado': state, 'municipio': mun, 'coords': list(center) if center else None,
+           'opciones': options}
+    p['notas'] = '[TP4:' + json.dumps(ref, ensure_ascii=False, separators=(',', ':')) + ']\n' + str(p.get('notas', ''))[:2000]
+
     with connect() as db:
-        tid=create_trip(db,p)
-        info=generate(db,tid,p,points,center,rows)
-        total=calculated_plan(db,trip(db,tid),rows)['total_recomendado']
-        db.execute('UPDATE presupuesto SET monto_total=? WHERE id_viaje=?',(total,tid))
-    return {'id_viaje':tid,'fuentes':info,'estado_consulta':status,'aviso':'Borrador editable. Tarifas y horarios orientativos; revisa los campos pendientes.'}
+        tid = create_trip(db, p)
+        info = generate(db, tid, p, points, center, rows, options=options,
+                        google_restaurants=google_restaurants, google_hotels=google_hotels)
+        total = calculated_plan(db, trip(db, tid), rows)['total_recomendado']
+        db.execute('UPDATE presupuesto SET monto_total=? WHERE id_viaje=?', (total, tid))
+
+    info['avisos'] = warnings
+    info['opciones'] = options
+    return {
+        'id_viaje': tid,
+        'fuentes': info,
+        'estado_consulta': status,
+        'aviso': 'Itinerario creado como borrador editable. Los precios de transporte son estimaciones; hoteles y servicios externos no están reservados ni tienen disponibilidad confirmada.',
+    }
 
 
 @app.route('/api/<path:subpath>', methods=['GET','POST','PUT','DELETE'])
