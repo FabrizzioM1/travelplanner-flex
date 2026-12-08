@@ -390,3 +390,41 @@ body{background:#f5f8f8}
  .activity-planb .planb-trigger{width:100%;min-height:42px}
  .activity .actions{width:100%;justify-content:flex-start}
 }
+
+/* 5.0.7 — Plan B visible in each activity row */
+.activity-row-actions{
+ display:flex!important;
+ align-items:center!important;
+ justify-content:flex-end!important;
+ gap:8px!important;
+ flex:0 0 auto!important;
+ min-width:max-content!important;
+}
+.activity-row-actions .activity-cost{
+ color:var(--ink,#173b4b);
+ font-weight:800;
+ margin-right:4px;
+ white-space:nowrap;
+}
+.activity-row-actions .activity-planb-inline{
+ display:inline-flex!important;
+ visibility:visible!important;
+ opacity:1!important;
+ min-height:38px;
+ padding:7px 12px!important;
+ border-radius:999px!important;
+ background:#e2f6f2!important;
+ color:#075f5b!important;
+ border:1px solid #8bd4c8!important;
+ font-weight:800!important;
+ white-space:nowrap!important;
+}
+.activity-row-actions .activity-planb-inline:hover{background:#c9eee7!important}
+.activity .desc{min-width:0;flex:1 1 auto}
+.activity{display:flex;align-items:center;gap:12px}
+@media(max-width:760px){
+ .activity{flex-wrap:wrap}
+ .activity .desc{flex:1 1 calc(100% - 100px)}
+ .activity-row-actions{width:100%;justify-content:flex-start!important;padding-left:0}
+ .activity-row-actions .activity-planb-inline{min-height:40px}
+}
