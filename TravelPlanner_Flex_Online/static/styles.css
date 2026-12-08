@@ -362,3 +362,15 @@ body{background:#f5f8f8}
 .v50-google-place-estimate.is-unavailable{background:#f4f6f8;color:#586675;border:1px dashed #c9d2da}
 .v50-google-place-estimate small,.v3-google-price-live{display:block;font-size:.78rem;color:#64748b;margin-top:4px}
 .v3-google-price-live{font-weight:500}
+
+/* TravelPlanner Flex 5.0.4 · opciones del generador automático */
+.v504-auto-options{grid-column:1/-1;border:1px solid var(--line);border-radius:16px;padding:16px;margin-top:4px;background:var(--surface, #fff);display:grid;gap:10px}
+.v504-auto-options h3{margin:0 0 4px;font-size:1rem;color:var(--ink, #183247)}
+.v504-auto-check{display:flex;align-items:flex-start;gap:11px;padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card, #fff);cursor:pointer}
+.v504-auto-check input{width:18px;height:18px;flex:0 0 18px;margin:2px 0 0;accent-color:var(--accent, #16867e)}
+.v504-auto-check span{display:grid;gap:3px}
+.v504-auto-check strong{font-size:.92rem}
+.v504-auto-check small,.v504-auto-subfield small{font-size:.78rem;color:var(--muted, #71808d);line-height:1.4}
+.v504-auto-subfield{padding:0 12px 8px 42px}
+.v504-auto-subfield select{width:100%}
+@media(max-width:640px){.v504-auto-options{padding:12px}.v504-auto-subfield{padding-left:8px;padding-right:8px}}
