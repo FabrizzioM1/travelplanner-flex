@@ -240,6 +240,21 @@ def set_plan_payers(db, tid, traveler_ids, rows):
     return ids
 
 
+def _stored_estimate_range(detail, total):
+    """Lee límites de una estimación guardada; nunca infiere una tarifa real."""
+    import json
+    try:
+        data = detail if isinstance(detail, dict) else json.loads(detail or '{}')
+        low = float(data.get('total_minimo', total))
+        high = float(data.get('total_maximo', total))
+        if low < 0 or high < low:
+            return float(total), float(total)
+        # El importe guardado debe quedar dentro del rango presentado.
+        return min(low, float(total)), max(high, float(total))
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return float(total), float(total)
+
+
 def calculated_plan(db, trip_info, rows):
     ensure_trip_plan(db,trip_info)
     tid=trip_info['id_viaje']
@@ -307,12 +322,14 @@ def calculated_plan(db, trip_info, rows):
         if a['fecha'] in daily:daily[a['fecha']]['actividades'].append(a)
     for h in hotels:
         total=float(h['costo'] or 0)
-        add_daily(h['fecha_entrada'],'hospedaje',total)
+        low, high = _stored_estimate_range(h.get('detalle_tarifa'), total)
+        add_daily(h['fecha_entrada'],'hospedaje',total,low,high)
         if h['fecha_entrada'] in daily:daily[h['fecha_entrada']]['hospedajes'].append(h)
     for tr in transports:
         total=float(tr['costo'] or 0)
+        low, high = _stored_estimate_range(tr.get('detalle_tarifa'), total)
         travel_day=tr['fecha_hora_salida'][:10]
-        add_daily(travel_day,'ida_y_regreso',total)
+        add_daily(travel_day,'ida_y_regreso',total,low,high)
         if travel_day in daily:daily[travel_day]['transportes'].append(tr)
     for day in daily.values():
         # Only schedules with a known arrival and start time can be compared reliably.
@@ -344,7 +361,7 @@ def calculated_plan(db, trip_info, rows):
     return {'viaje':trip_info,'dias':list(daily.values()),'config':cfg,
             'categorias':{k:round(v,2) for k,v in categories.items()},
             'escenarios':{'minimo':total_min,'estimado':amount,'maximo':total_max,
-                          'metodo':'Rangos declarados en las opciones; importes sin rango se mantienen constantes. No son cotizaciones.'},
+                          'metodo':'Los escenarios mínimo, estimado y máximo usan rangos presupuestarios guardados para hoteles y transporte; los conceptos sin rango se mantienen constantes. Son estimaciones, no cotizaciones.'},
             'alertas_plan':alerts, 'vinculos':links,'viajeros':travelers,'aportantes':selected_travelers,
             'subtotal':amount,'fondo_imprevistos':round(recommended-amount,2),
             'total_recomendado':recommended,'pagadores':payers,
