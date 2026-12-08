@@ -374,3 +374,19 @@ body{background:#f5f8f8}
 .v504-auto-subfield{padding:0 12px 8px 42px}
 .v504-auto-subfield select{width:100%}
 @media(max-width:640px){.v504-auto-options{padding:12px}.v504-auto-subfield{padding-left:8px;padding-right:8px}}
+
+/* TravelPlanner Flex 5.0.6 — Plan B siempre visible */
+.planb-trigger{display:inline-flex!important;align-items:center;justify-content:center;gap:7px;background:#e2f6f2!important;color:#075f5b!important;border:1px solid #8bd4c8!important;font-weight:800!important;box-shadow:0 2px 8px rgba(7,95,91,.10);white-space:normal}
+.planb-trigger:hover{background:#c9eee7!important;border-color:#48b9a9!important}
+.agenda-tools{display:flex;flex-wrap:wrap;gap:9px}
+.activity-planb{display:flex;margin-top:10px}
+.activity-planb .planb-trigger{min-height:38px;padding:9px 13px}
+.activity .actions{align-items:center}
+@media(max-width:760px){
+ .agenda-tools{display:grid;grid-template-columns:1fr 1fr;width:100%}
+ .agenda-tools .btn{width:100%;min-height:42px}
+ .activity{align-items:flex-start}
+ .activity .desc{min-width:calc(100% - 100px)}
+ .activity-planb .planb-trigger{width:100%;min-height:42px}
+ .activity .actions{width:100%;justify-content:flex-start}
+}
