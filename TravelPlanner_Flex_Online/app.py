@@ -47,6 +47,7 @@ from generador_viajes_v4 import generate
 from flask import Flask, g, jsonify, request, send_from_directory, session
 from planificador_v3 import create_plan_schema, ensure_trip_plan, reconcile_trip_plan, cancel_trip_participant, set_ticket_link, register_planner, calculated_plan
 from restaurantes_v31 import register_restaurants
+from google_places_v50 import register_google_places
 from municipios_destacados_v32 import filas_para_catalogo, recomendaciones as recomendar_destacados
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -852,6 +853,16 @@ def handle_unexpected_error(error):
     return jsonify({'error': 'Ocurrió un error inesperado. Revisa los registros del servidor.'}), 500
 
 
+@app.get('/terminos')
+def terms_page():
+    return send_from_directory(STATIC, 'terminos.html')
+
+
+@app.get('/privacidad')
+def privacy_page():
+    return send_from_directory(STATIC, 'privacidad.html')
+
+
 @app.get('/health')
 def health():
     return jsonify({'ok': True, 'database': 'postgresql' if DATABASE_URL else 'sqlite-local'})
@@ -1628,6 +1639,7 @@ def api_router(subpath):
 # Funciones 3.0 registradas sin eliminar rutas anteriores ni tablas existentes.
 register_planner(app, connect, trip, rows, UserError)
 register_restaurants(app, DESTINOS)
+register_google_places(app, DESTINOS)
 
 if IS_HOSTED and not DATABASE_URL:
     raise RuntimeError('Configura DATABASE_URL con la cadena de conexión de Neon PostgreSQL.')
