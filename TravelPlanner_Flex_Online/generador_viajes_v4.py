@@ -5,11 +5,74 @@ simulan compras, reservaciones, disponibilidad ni tarifas de proveedores.
 """
 from datetime import date
 from math import ceil
+import json
 from municipios_veracruz import haversine, norm
 
 FOOD_TYPES = ('desayuno', 'comida', 'cena')
 MEAL_SCHEDULE = (('desayuno', '08:30', 45), ('comida', '14:00', 60), ('cena', '20:00', 60))
 ACTIVITY_SCHEDULE = ('10:00', '16:00')
+
+
+def _round_money(value, step=50):
+    """Redondea estimaciones a un múltiplo legible de MXN."""
+    return int(round(float(value) / step) * step)
+
+
+def _hotel_nightly_range(state, municipality=''):
+    """Rango presupuestario genérico por habitación/noche; no es tarifa de proveedor."""
+    premium_states = {
+        'Baja California', 'Baja California Sur', 'Ciudad de México',
+        'Jalisco', 'Nuevo León', 'Quintana Roo', 'Yucatán', 'Oaxaca'
+    }
+    premium_places = {
+        'cancun', 'playa del carmen', 'tulum', 'los cabos', 'san jose del cabo',
+        'la paz', 'puerto vallarta', 'guadalajara', 'monterrey', 'merida',
+        'oaxaca de juarez', 'ciudad de mexico'
+    }
+    state_key = str(state or '').strip()
+    municipality_key = norm(str(municipality or ''))
+    if state_key in premium_states or any(place in municipality_key for place in premium_places):
+        return (1300, 2100, 3400)
+    return (850, 1350, 2200)
+
+
+def _transport_range(mode, distance_km):
+    """Rango orientativo por trayecto. Nunca representa una cotización real."""
+    km = max(0.0, float(distance_km or 0))
+    if mode == 'avion':
+        # No asignar una tarifa aérea ficticia a trayectos muy cortos sin validar aeropuertos/ruta.
+        if km < 250:
+            return (0, 0, 0), 'ruta corta: verificar aeropuerto y disponibilidad antes de estimar'
+        # Ajuste para aproximar distancia de ruta frente a distancia geodésica.
+        route_km = km * 1.15
+        low = max(1500, route_km * 1.50)
+        high = max(3200, route_km * 3.10)
+        estimate = (low + high) / 2
+        return tuple(_round_money(x, 100) for x in (low, estimate, high)), 'por pasajero y trayecto'
+    if mode == 'autobus':
+        low = max(250, km * 0.75)
+        high = max(650, km * 1.50)
+        estimate = (low + high) / 2
+        return tuple(_round_money(x, 50) for x in (low, estimate, high)), 'por pasajero y trayecto'
+    # Automóvil: costo de combustible/peajes aproximado por vehículo, no por pasajero.
+    low = max(300, km * 1.50)
+    high = max(600, km * 2.80)
+    estimate = (low + high) / 2
+    return tuple(_round_money(x, 50) for x in (low, estimate, high)), 'por vehículo y trayecto'
+
+
+def _google_price_range(place):
+    """Acepta únicamente rangos monetarios devueltos por Google en MXN."""
+    value = (place or {}).get('price_range')
+    if not isinstance(value, dict) or str(value.get('currency') or '').upper() != 'MXN':
+        return None
+    try:
+        low, high = float(value.get('min')), float(value.get('max'))
+    except (TypeError, ValueError):
+        return None
+    if low < 0 or high < low:
+        return None
+    return low, high
 
 
 def _tags(item):
@@ -112,49 +175,84 @@ def generate(db, tid, p, points, center, rows, options=None, google_restaurants=
         if outdoor:
             ordered.append(outdoor.pop(0))
 
-    # Transporte: el precio es una referencia editable, nunca una tarifa cotizada.
+    # Transporte: rangos presupuestarios editables, nunca tarifas ni disponibilidad en vivo.
     transport_created = 0
     if include_transport:
         km = haversine(*origin_coords, *center) if center else None
-        unit = round(max(150, km * 1.4) / 50) * 50 if km is not None else 0
-        if mode == 'avion' and km is not None:
-            unit = round(max(900, km * 2.0) / 100) * 100
-        elif mode == 'auto' and km is not None:
-            unit = round(max(100, km * 2.2) / 50) * 50
         passenger_count = 1 if mode == 'auto' else people
+        if km is not None:
+            (low_unit, unit, high_unit), range_basis = _transport_range(mode, km)
+        else:
+            low_unit = unit = high_unit = 0
+            range_basis = 'sin distancia calculable'
         for kind, day, a, b, when in (
             ('boleto_ida', start, origin, label, '07:00'),
             ('boleto_regreso', end, label, origin, '19:00'),
         ):
-            note = 'Estimación orientativa para planificar; no es tarifa, horario ni boleto confirmado. Consulta el proveedor.'
+            total = round(unit * passenger_count, 2)
+            low_total = round(low_unit * passenger_count, 2)
+            high_total = round(high_unit * passenger_count, 2)
+            note = (
+                f'Rango orientativo: {low_unit:,.0f}–{high_unit:,.0f} MXN {range_basis}. '
+                f'Estimación central: {unit:,.0f} MXN. Para {passenger_count} '
+                f'{"vehículo" if mode == "auto" else "pasajeros"}: ${total:,.0f} MXN. '
+                'Estimación de TravelPlanner Flex, no cotización, tarifa ni boleto confirmado; '
+                'el precio real depende de fecha, operador, disponibilidad, equipaje y anticipación.'
+            ) if km is not None and unit > 0 else (
+                'No se asignó precio automático porque la distancia es demasiado corta o no pudo calcularse. '
+                'Verifica aeropuertos/ruta con un proveedor y captura una cotización antes de incluirla en el presupuesto.'
+            )
             cur = db.execute(
                 'INSERT INTO plan_concepto(id_viaje,fecha,tipo,nombre,hora,precio_unitario,cantidad,personas,nota) VALUES (?,?,?,?,?,?,?,?,?)',
                 (tid, day, kind, ('Ida' if kind == 'boleto_ida' else 'Regreso') + ' · ' + a + ' → ' + b,
                  when, unit, 1, passenger_count, note))
+            detail = {
+                'tipo': 'estimacion', 'confirmado': False, 'metodo': 'rango_km_orientativo',
+                'moneda': 'MXN', 'distancia_km': round(float(km), 1) if km is not None else None,
+                'personas': passenger_count, 'base': range_basis,
+                'precio_minimo_unitario': low_unit, 'precio_estimado_unitario': unit,
+                'precio_maximo_unitario': high_unit, 'total_minimo': low_total,
+                'total_estimado': total, 'total_maximo': high_total
+            }
             tr = db.execute(
                 'INSERT INTO transporte(id_viaje,tipo,origen,destino,fecha_hora_salida,fecha_hora_llegada,costo,num_reservacion,proveedor,detalle_tarifa) VALUES (?,?,?,?,?,?,?,?,?,?)',
-                (tid, mode, a, b, day + 'T' + when, '', unit * passenger_count, '',
-                 'Estimación TravelPlanner Flex', '{"tipo":"estimacion","confirmado":false}'))
+                (tid, mode, a, b, day + 'T' + when, '', total, '',
+                 'Estimación TravelPlanner Flex', json.dumps(detail, ensure_ascii=False)))
             db.execute('INSERT INTO plan_vinculo(id_viaje,id_concepto,tipo,id_registro) VALUES (?,?,?,?)',
                        (tid, cur.lastrowid, 'transporte', tr.lastrowid))
             transport_created += 1
 
-    # Hospedaje: nunca inventa una tarifa. La reserva queda pendiente de cotizar.
+    # Hospedaje: estimación por habitación/noche, sin multiplicar automáticamente por pasajero.
+    # No es una tarifa de un hotel concreto ni confirma capacidad/disponibilidad.
     hotel_created = False
     if include_hotel and start != end:
         google_hotel = google_hotels[0] if google_hotels else None
         hotel_place_id = _google_place_id(google_hotel)
+        hotel_name = 'Hospedaje por confirmar · ' + label
+        hotel_address = label
         if hotel_place_id:
-            hotel_name = 'Hotel sugerido en Google Maps'
+            # Por condiciones de Google se conserva el Place ID, no el nombre/dirección de la ficha.
             hotel_address = 'Google Place ID:' + hotel_place_id
-        else:
-            hotel_name = 'Hospedaje por seleccionar · ' + label
-            hotel_address = label
+        nights = max(1, (date.fromisoformat(end) - date.fromisoformat(start)).days)
+        low_night, estimate_night, high_night = _hotel_nightly_range(destination, municipality)
+        rooms = 1  # Una habitación por defecto; no se multiplica el precio por número de viajeros.
+        low_total = low_night * nights * rooms
+        estimate_total = estimate_night * nights * rooms
+        high_total = high_night * nights * rooms
+        hotel_detail = {
+            'tipo': 'estimacion', 'confirmado': False, 'metodo': 'rango_generico_por_habitacion_noche',
+            'moneda': 'MXN', 'noches': nights, 'habitaciones': rooms, 'adultos': people,
+            'precio_minimo_por_habitacion_noche': low_night,
+            'precio_estimado_por_habitacion_noche': estimate_night,
+            'precio_maximo_por_habitacion_noche': high_night,
+            'total_minimo': low_total, 'total_estimado': estimate_total, 'total_maximo': high_total,
+            'nota': 'Una habitación para todo el grupo como supuesto inicial. Confirmar capacidad y tarifa con el hotel.'
+        }
         db.execute(
-            'INSERT INTO hospedaje(id_viaje,nombre,direccion,fecha_entrada,fecha_salida,costo,num_reservacion,estado,proveedor,detalle_tarifa) VALUES (?,?,?,?,?,?,?,?,?,?)',
-            (tid, hotel_name, hotel_address, start, end, 0, '', 'pendiente',
-             'Google Maps' if hotel_place_id else '',
-             '{"tipo":"sugerencia","disponibilidad":"no_consultada","precio":"pendiente"}'))
+            'INSERT INTO hospedaje(id_viaje,nombre,direccion,fecha_entrada,fecha_salida,costo,num_reservacion,estado,proveedor,detalle_tarifa,habitaciones,adultos,precio_por_habitacion,moneda) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            (tid, hotel_name, hotel_address, start, end, estimate_total, '', 'pendiente',
+             'Estimación TravelPlanner Flex', json.dumps(hotel_detail, ensure_ascii=False),
+             rooms, people, estimate_night, 'MXN'))
         hotel_created = True
 
     # Comidas: se pueden desactivar; si Google falla, se usa el catálogo sin inventar reservas.
@@ -174,9 +272,20 @@ def generate(db, tid, p, points, center, rows, options=None, google_restaurants=
                 if selected_google:
                     place_id = _google_place_id(selected_google)
                     title = kind.capitalize() + ' · Restaurante de Google Maps'
-                    note = ('Google Place ID:' + place_id +
-                            '. Presupuesto pendiente de definir por el usuario; el rango se consulta en vivo.')
-                    amount = 0
+                    price_range = _google_price_range(selected_google)
+                    if price_range:
+                        low_price, high_price = price_range
+                        amount = round((low_price + high_price) / 2, 2)
+                        note = (
+                            'Google Place ID:' + place_id +
+                            f'. Rango orientativo devuelto por Google: {low_price:,.0f}–{high_price:,.0f} MXN por persona. '
+                            'El punto medio se usa solo para presupuestar; confirma el menú en el establecimiento.'
+                        )
+                    else:
+                        amount = 0
+                        note = ('Google Place ID:' + place_id +
+                                '. Google no proporcionó un rango de precios en MXN; precio no disponible. '
+                                'No se agrega un costo inventado al presupuesto.')
                 else:
                     pool = [x for x in food if ('cafe' if meal_index == 0 else 'restaurant') in _tags(x)] or food
                     selected = pool[(day_index * 3 + meal_index) % len(pool)] if pool else None
