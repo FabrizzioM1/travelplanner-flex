@@ -43,7 +43,7 @@ from catalogo_municipal_v41 import local_municipal_points
 from importar_sic_v42 import download as download_sic
 from clima_v4 import forecast, geocode_location
 from cotizaciones_v43 import hotel_quote_amount, group_transport_total, provider_url, validate_hotel_occupancy
-from generador_viajes_v4 import generate, resolve_origin_coordinates
+from generador_viajes_v4 import generate, resolve_origin_coordinates, recommend_transport_for_budget
 from flask import Flask, g, jsonify, request, send_from_directory, session
 from planificador_v3 import create_plan_schema, ensure_trip_plan, reconcile_trip_plan, cancel_trip_participant, set_ticket_link, register_planner, calculated_plan
 from restaurantes_v31 import register_restaurants
@@ -1231,6 +1231,17 @@ def auto_trip(p):
     mode = str(p.get('medio', 'autobus')).strip().lower()
     if mode not in ('autobus', 'avion', 'auto'):
         raise UserError('Selecciona autobús, avión o automóvil como transporte principal.')
+    budget_mode = str(p.get('modo_presupuesto', 'sin_presupuesto')).strip().lower()
+    if budget_mode not in ('sin_presupuesto', 'limite'):
+        raise UserError('Selecciona si deseas generar el itinerario con o sin presupuesto máximo.')
+    budget_limit = None
+    if budget_mode == 'limite':
+        try:
+            budget_limit = float(p.get('presupuesto_maximo'))
+        except (TypeError, ValueError):
+            raise UserError('Escribe un presupuesto máximo válido en pesos mexicanos.')
+        if not (0 < budget_limit <= 100000000):
+            raise UserError('El presupuesto máximo debe ser mayor que $0 y no superar $100,000,000 MXN.')
     include_transport = _auto_flag(p.get('incluir_transporte'), True)
     include_hotel = _auto_flag(p.get('incluir_hospedaje'), True)
     include_meals = _auto_flag(p.get('incluir_comidas'), True)
@@ -1350,6 +1361,38 @@ def auto_trip(p):
         origin_city, origin_state, DESTINOS[origin_state], geocode_location)
     if origin_coords_warning:
         warnings.append(origin_coords_warning)
+
+    budget_recommendation = None
+    if budget_mode == 'limite' and include_transport:
+        try:
+            distance_km = haversine(*origin_coords, *center) if center else None
+            budget_recommendation = recommend_transport_for_budget(
+                budget=budget_limit,
+                distance_km=distance_km,
+                people=count,
+                nights=max(0, (end - start).days),
+                day_count=(end - start).days + 1,
+                destination=state,
+                municipality=mun,
+                include_hotel=include_hotel,
+                include_meals=include_meals,
+                include_activities=include_activities,
+                meal_source=meal_source,
+                google_restaurants=google_restaurants,
+                points=points,
+                activity_preference=activity_preference,
+                seed=0,
+                center=center,
+            )
+            mode = budget_recommendation.get('modo_recomendado') or 'autobus'
+            warnings.extend(budget_recommendation.get('advertencias') or [])
+        except Exception as exc:
+            app.logger.exception('No se pudo calcular la recomendación por presupuesto.')
+            warnings.append('No se pudo comparar el presupuesto con los medios de transporte; se usará autobús como opción inicial.')
+            mode = 'autobus'
+    elif budget_mode == 'limite' and not include_transport:
+        warnings.append('Elegiste un presupuesto máximo, pero desactivaste el transporte; no se pudo recomendar avión, autobús o automóvil.')
+
     p = {
         **p,
         'municipio': mun,
@@ -1368,9 +1411,12 @@ def auto_trip(p):
         'fuente_restaurantes': meal_source,
         'fuente_hospedaje': hotel_source,
         'preferencia_actividades': activity_preference,
+        'modo_presupuesto': budget_mode,
+        'presupuesto_maximo': budget_limit,
+        'meal_seed': 0 if budget_mode == 'limite' else None,
     }
     ref = {'estado': state, 'municipio': mun, 'coords': list(center) if center else None,
-           'opciones': options}
+           'opciones': options, 'presupuesto_recomendacion': budget_recommendation}
     p['notas'] = '[TP4:' + json.dumps(ref, ensure_ascii=False, separators=(',', ':')) + ']\n' + str(p.get('notas', ''))[:2000]
 
     with connect() as db:
@@ -1388,6 +1434,8 @@ def auto_trip(p):
     info['avisos'] = warnings
     info['opciones'] = options
     info['origen_coordenadas_fuente'] = origin_coords_source
+    if budget_recommendation:
+        info['presupuesto'] = budget_recommendation
     return {
         'id_viaje': tid,
         'fuentes': info,
