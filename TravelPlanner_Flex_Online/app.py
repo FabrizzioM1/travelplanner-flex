@@ -1356,7 +1356,7 @@ def auto_trip(p):
         'id_viaje': tid,
         'fuentes': info,
         'estado_consulta': status,
-        'aviso': 'Itinerario creado como borrador editable. Los precios de transporte son estimaciones; hoteles y servicios externos no están reservados ni tienen disponibilidad confirmada.',
+        'aviso': 'Itinerario creado como borrador editable. Hospedaje y transporte incluyen rangos presupuestarios orientativos, no cotizaciones ni disponibilidad confirmada. El hospedaje supone una habitación para todo el grupo; confirma su capacidad y tarifa con el establecimiento.',
     }
 
 
