@@ -1008,11 +1008,39 @@ def _upsert_osm_lugares(items):
     if not items:return
     records=[]
     for item in items:
-        official=str(item['id_lugar']).startswith('v42_')
-        tags=';'.join(item.get('etiquetas') or []) + (';Municipio '+item['municipio'] if official else ';Origen OSM')
-        records.append((item['id_lugar'],item.get('estado','Veracruz'),item['nombre'],item['categoria'],tags,
-            item.get('lat'),item.get('lon'),PHOTO_PLACEHOLDER,0,item.get('duracion_min',90),item.get('interior',0),item['descripcion'],
-            item.get('credito','') if official else 'Contribuidores de OpenStreetMap',item.get('licencia','') if official else 'ODbL 1.0',item['fuente']))
+        place_id = str(item.get('id_lugar') or '').strip()
+        if not place_id:
+            continue
+        official = place_id.startswith('v42_')
+        raw_tags = item.get('etiquetas') or []
+        if isinstance(raw_tags, str):
+            raw_tags = [tag.strip() for tag in raw_tags.split(';') if tag.strip()]
+        tags = ';'.join(str(tag) for tag in raw_tags)
+        municipality = str(item.get('municipio') or '').strip()
+        if official:
+            # Algunos registros del catálogo nacional no incluyen municipio.
+            # El municipio es metadato opcional y no debe interrumpir el itinerario.
+            if municipality:
+                tags += (';' if tags else '') + 'Municipio ' + municipality
+        else:
+            tags += (';' if tags else '') + 'Origen OSM'
+        records.append((
+            place_id,
+            item.get('estado') or 'Veracruz',
+            item.get('nombre') or 'Lugar sin nombre',
+            item.get('categoria') or 'Lugares',
+            tags,
+            item.get('lat'),
+            item.get('lon'),
+            PHOTO_PLACEHOLDER,
+            0,
+            item.get('duracion_min', 90),
+            item.get('interior', 0),
+            item.get('descripcion') or '',
+            (item.get('credito') or '') if official else 'Contribuidores de OpenStreetMap',
+            (item.get('licencia') or '') if official else 'ODbL 1.0',
+            item.get('fuente') or ''
+        ))
     with connect() as db:
         db.executemany('''INSERT INTO lugar
           (id_lugar,ciudad,nombre,categoria,etiquetas,lat,lon,imagen,precio_estimado,duracion_min,interior,descripcion,credito,licencia,fuente)
