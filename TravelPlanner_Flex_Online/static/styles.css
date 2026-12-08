@@ -332,3 +332,28 @@ body{background:#f5f8f8}
 .v3-google-meal-note strong{font-size:13px}
 .v3-google-meal-note p{font-size:12px;line-height:1.5;margin:5px 0 9px;color:#536d75}
 @media(max-width:600px){.v3-meal-item{grid-template-columns:1fr}.v3-meal-search{width:100%;min-height:36px}}
+
+
+/* TravelPlanner Flex 5.0.2 — horarios, rangos de referencia y fichas de Google */
+.v50-google-place-estimate{border-radius:10px;background:#eff8f6;color:#245c57;padding:9px 11px;font-size:11px;line-height:1.45}
+.v50-google-place-estimate strong{display:block;color:#126f68;font-size:12px;margin-top:2px}
+.v50-google-estimate{border:1px solid #d3e9e4;background:#f1faf8;border-radius:11px;padding:11px 13px;display:grid;gap:4px;color:#1c5c55}
+.v50-google-estimate strong{font-size:14px}
+.v50-google-estimate small{font-size:11px;line-height:1.45;color:#55716f}
+.v50-google-hours{display:grid;gap:5px;border-top:1px solid #e6eeee;padding-top:10px;margin-top:4px}
+.v50-google-hours strong{font-size:12px;color:#173b4b}
+.v50-google-hours small{font-size:11px;color:#627681}
+.v3-google-meal-note [data-google-place-name]{display:block;font-weight:800;color:#173b4b}
+.v502-timeline{display:grid;gap:0;border:1px solid #e5eeed;border-radius:14px;padding:8px 13px;background:#fbfdfd}
+.v502-timeline-item{display:grid;grid-template-columns:58px 28px minmax(0,1fr);gap:10px;align-items:start;position:relative;padding:11px 0;min-width:0}
+.v502-timeline-item:not(:last-child):after{content:"";position:absolute;left:71px;top:34px;bottom:-11px;width:1px;background:#dceae7}
+.v502-timeline-time{font-size:12px;font-weight:850;color:#126f68;line-height:1.25;font-variant-numeric:tabular-nums}
+.v502-timeline-time small{display:block;font-size:10px;color:#82949b;font-weight:600;margin-top:3px}
+.v502-timeline-dot{width:27px;height:27px;border-radius:50%;display:grid;place-items:center;background:#e8f5f2;font-size:14px;z-index:1}
+.v502-timeline-copy{min-width:0;display:grid;gap:3px}
+.v502-timeline-copy strong{font-size:12px;color:#173b4b;overflow-wrap:anywhere}
+.v502-timeline-copy small{font-size:11px;line-height:1.4;color:#6b7e86}
+.v502-timeline-copy em{font-style:normal;font-size:10px;color:#9a5a12;font-weight:750}
+.v502-timeline-item.has-overlap .v502-timeline-dot{background:#fff1dd}
+.v3-meal-content strong[data-google-place-name]{overflow-wrap:anywhere}
+@media(max-width:560px){.v502-timeline{padding:6px 9px}.v502-timeline-item{grid-template-columns:51px 25px minmax(0,1fr);gap:7px}.v502-timeline-item:not(:last-child):after{left:63px}.v502-timeline-time{font-size:11px}.v502-timeline-dot{width:24px;height:24px}}
