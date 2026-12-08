@@ -116,6 +116,75 @@ def _google_place_id(item):
     return str((item or {}).get('id') or '').strip()
 
 
+def _unique_meal_assignments(google_restaurants, catalog_food, day_count, seed=0):
+    """Asigna restaurantes distintos a cada comida; nunca repite un Place ID.
+
+    Prioriza cafeterías para desayunos y restaurantes para comida/cena. Si se
+    agotan los resultados de Google, utiliza lugares gastronómicos del catálogo.
+    Si tampoco hay suficientes opciones, deja la comida pendiente en lugar de
+    repetir el mismo establecimiento durante el viaje.
+    """
+    import random
+
+    def dedupe(items, google=False):
+        result, seen_ids, seen_names = [], set(), set()
+        for raw in items or []:
+            item = dict(raw)
+            place_id = _google_place_id(item) if google else str(item.get('id_lugar') or '')
+            name_key = norm(str(item.get('nombre') or ''))
+            key = place_id or name_key
+            if not key or key in seen_ids or (not place_id and name_key in seen_names):
+                continue
+            seen_ids.add(key)
+            if name_key:
+                seen_names.add(name_key)
+            result.append(item)
+        return result
+
+    google = dedupe(google_restaurants, google=True)
+    cafes = [x for x in google if any(k in norm(str(x.get('tipo') or '')) for k in ('cafe', 'cafeter', 'coffee', 'panader'))]
+    restaurants = [x for x in google if x not in cafes]
+    catalog = dedupe(catalog_food, google=False)
+
+    rng = random.Random(str(seed))
+    rng.shuffle(cafes)
+    rng.shuffle(restaurants)
+    rng.shuffle(catalog)
+
+    used_google_ids, used_names, used_catalog_ids = set(), set(), set()
+
+    def take(pool, google_source):
+        for item in pool:
+            pid = _google_place_id(item) if google_source else str(item.get('id_lugar') or '')
+            name_key = norm(str(item.get('nombre') or ''))
+            identity = pid or name_key
+            if not identity or identity in (used_google_ids if google_source else used_catalog_ids):
+                continue
+            if name_key and name_key in used_names:
+                continue
+            if google_source:
+                used_google_ids.add(identity)
+            else:
+                used_catalog_ids.add(identity)
+            if name_key:
+                used_names.add(name_key)
+            return item
+        return None
+
+    assignments = []
+    for day_index in range(max(0, int(day_count))):
+        for meal_index, _kind in enumerate(FOOD_TYPES):
+            if meal_index == 0:  # Desayuno: cafetería primero.
+                selected = take(cafes, True) or take(restaurants, True)
+            else:  # Comida y cena: restaurante primero.
+                selected = take(restaurants, True) or take(cafes, True)
+            catalog_item = None
+            if selected is None:
+                catalog_item = take(catalog, False)
+            assignments.append({'google': selected, 'catalog': catalog_item})
+    return assignments
+
+
 def generate(db, tid, p, points, center, rows, options=None, google_restaurants=None, google_hotels=None):
     """Crea un borrador en tablas existentes; opciones faltantes quedan pendientes."""
     options = options or {}
@@ -260,15 +329,21 @@ def generate(db, tid, p, points, center, rows, options=None, google_restaurants=
         db.execute("DELETE FROM plan_concepto WHERE id_viaje=? AND tipo IN ('desayuno','comida','cena') AND automatico=1", (tid,))
     else:
         google_pool = [x for x in google_restaurants if _google_place_id(x)]
-        cafes = [x for x in google_pool if any(k in norm(str(x.get('tipo') or '')) for k in ('cafe', 'cafeter', 'coffee'))]
-        restaurants = [x for x in google_pool if x not in cafes]
+        meal_assignments = _unique_meal_assignments(
+            google_pool if meal_source == 'google' else [],
+            food,
+            len(days),
+            seed=tid,
+        )
+        meal_assignment_index = 0
+        meals_without_place = 0
         for day_index, day_row in enumerate(days):
             day = day_row['fecha']
             for meal_index, (kind, hour, duration) in enumerate(MEAL_SCHEDULE):
-                selected_google = None
-                if meal_source == 'google' and google_pool:
-                    pool = cafes if meal_index == 0 and cafes else (restaurants if meal_index > 0 and restaurants else google_pool)
-                    selected_google = pool[(day_index * 3 + meal_index) % len(pool)]
+                assignment = meal_assignments[meal_assignment_index]
+                meal_assignment_index += 1
+                selected_google = assignment['google']
+                selected_catalog = assignment['catalog']
                 if selected_google:
                     place_id = _google_place_id(selected_google)
                     title = kind.capitalize() + ' · Restaurante de Google Maps'
@@ -286,13 +361,16 @@ def generate(db, tid, p, points, center, rows, options=None, google_restaurants=
                         note = ('Google Place ID:' + place_id +
                                 '. Google no proporcionó un rango de precios en MXN; precio no disponible. '
                                 'No se agrega un costo inventado al presupuesto.')
-                else:
-                    pool = [x for x in food if ('cafe' if meal_index == 0 else 'restaurant') in _tags(x)] or food
-                    selected = pool[(day_index * 3 + meal_index) % len(pool)] if pool else None
-                    title = kind.capitalize() + ' · ' + (selected['nombre'] if selected else 'Restaurante por elegir')
+                elif selected_catalog:
+                    title = kind.capitalize() + ' · ' + str(selected_catalog.get('nombre') or 'Restaurante por elegir')
                     note = ('Estimación editable por persona; no es precio verificado ni reservación. ' +
-                            str((selected or {}).get('fuente') or ('Consulta restaurantes en ' + label)))
-                    amount = (100, 180, 140)[meal_index] if selected else 0
+                            str(selected_catalog.get('fuente') or ('Consulta restaurantes en ' + label)))
+                    amount = (100, 180, 140)[meal_index]
+                else:
+                    title = kind.capitalize() + ' · Restaurante por elegir'
+                    note = 'No se encontró un establecimiento distinto disponible para esta comida. Busca y selecciona un restaurante antes de confirmar tu itinerario.'
+                    amount = 0
+                    meals_without_place += 1
                 db.execute(
                     'UPDATE plan_concepto SET nombre=?,hora=?,precio_unitario=?,cantidad=1,personas=?,incluido=0,nota=? WHERE id_viaje=? AND fecha=? AND tipo=? AND automatico=1',
                     (title, hour, amount, people, note[:350], tid, day, kind))
@@ -338,6 +416,7 @@ def generate(db, tid, p, points, center, rows, options=None, google_restaurants=
         'transportes': transport_created, 'comidas_incluidas': include_meals,
         'actividades': activities_created, 'actividades_incluidas': include_activities,
         'restaurantes_google': bool(include_meals and meal_source == 'google' and google_pool),
+        'comidas_sin_restaurante': meals_without_place if include_meals else 0,
         'preferencia_actividades': activity_preference,
         'pendientes': (include_meals and not (google_pool if meal_source == 'google' else food)) or
                       (include_hotel and start != end) or (include_transport and center is None) or
