@@ -43,7 +43,7 @@ from catalogo_municipal_v41 import local_municipal_points
 from importar_sic_v42 import download as download_sic
 from clima_v4 import forecast, geocode_location
 from cotizaciones_v43 import hotel_quote_amount, group_transport_total, provider_url, validate_hotel_occupancy
-from generador_viajes_v4 import generate
+from generador_viajes_v4 import generate, resolve_origin_coordinates
 from flask import Flask, g, jsonify, request, send_from_directory, session
 from planificador_v3 import create_plan_schema, ensure_trip_plan, reconcile_trip_plan, cancel_trip_participant, set_ticket_link, register_planner, calculated_plan
 from restaurantes_v31 import register_restaurants
@@ -1346,11 +1346,16 @@ def auto_trip(p):
             warnings.append('No se pudo consultar Google Maps para hoteles; el hospedaje quedará pendiente.')
 
     origin_city = str(p.get('origen_ciudad', '')).strip()[:100]
+    origin_coords, origin_coords_source, origin_coords_warning = resolve_origin_coordinates(
+        origin_city, origin_state, DESTINOS[origin_state], geocode_location)
+    if origin_coords_warning:
+        warnings.append(origin_coords_warning)
     p = {
         **p,
         'municipio': mun,
         'origen': (origin_city + ', ' if origin_city else '') + origin_state,
-        'origin_coords': DESTINOS[origin_state],
+        'origin_coords': origin_coords,
+        'origin_coords_source': origin_coords_source,
         'medio': mode,
         'num_viajeros': count,
         'integrantes': [x.strip() for x in raw_names],
@@ -1382,6 +1387,7 @@ def auto_trip(p):
 
     info['avisos'] = warnings
     info['opciones'] = options
+    info['origen_coordenadas_fuente'] = origin_coords_source
     return {
         'id_viaje': tid,
         'fuentes': info,
