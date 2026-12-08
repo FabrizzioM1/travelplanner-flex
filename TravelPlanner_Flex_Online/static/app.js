@@ -632,6 +632,8 @@ async function chooseAction(action,el){let id=el.dataset.id,tab=el.dataset.nav;t
 // Delegación única para botones en contenido, barra inferior y modales.
 document.addEventListener('click',e=>{const b=e.target.closest('[data-action],[data-nav]');if(b){e.preventDefault();chooseAction(b.dataset.action||'',b)}});
 document.addEventListener('change',async e=>{
+ if(e.target.name==='modo_presupuesto'&&e.target.closest('#v4-auto-form')){v4ToggleBudgetFields();return}
+ if(e.target.name==='incluir_transporte'&&e.target.closest('#v4-auto-form')){v4ToggleBudgetFields();return}
  if(e.target.name==='destino'&&e.target.closest('#editor-form[data-kind="viaje"]')&&$('#v41-manual-municipio')){await v41ManualMunicipios(e.target.value);return}
  if(e.target.id==='v4-destino'){await v4AutoMunicipios(e.target.value);return}
  if(e.target.id==='trip-select'){try{await loadTrips(Number(e.target.value));state.dayIndex=0;go('planificar')}catch(err){fail(err)}}
@@ -770,6 +772,7 @@ function v3ScheduleTimeline(day){
  return `<div class="v502-timeline">${entries.map((x,i)=>{const [hh,mm]=String(x.time).split(':').map(Number);const start=(hh||0)*60+(mm||0),end=start+x.duration;const overlap=start<previousEnd;previousEnd=Math.max(previousEnd,end);const name=x.placeId?`<span data-google-place-name data-place-id="${esc(x.placeId)}">${esc(x.name)}</span>`:esc(x.name);const price=x.pricePlaceId?`<small data-google-place-price data-place-id="${esc(x.pricePlaceId)}">Consultando rango de Google Maps…</small>`:'';return `<div class="v502-timeline-item ${overlap?'has-overlap':''}"><div class="v502-timeline-time">${esc(x.time)}<small>${v3TimeEnd(x.time,x.duration)}</small></div><div class="v502-timeline-dot">${x.icon}</div><div class="v502-timeline-copy"><strong>${name}</strong><small>${x.kind==='meal'?'Comida':'Actividad'} · ${esc(x.detail)}</small>${price}${overlap?'<em>Posible cruce de horario</em>':''}</div></div>`}).join('')}</div>`;
 }
 function v3GroupItem(type,label,amount,id,detail='',amountLabel=''){const shown=amountLabel?`<span class="v3-pending-price">${esc(amountLabel)}</span>`:`<span>${money(amount)}</span>`;return `<div class="v3-cost-line"><div><strong>${esc(label)}</strong><small>${esc(detail)}</small></div>${shown}${type==='actividad'?`<button type="button" class="v3-planb-inline" data-action="planb" data-id="${id}" title="Buscar una alternativa para esta actividad">↗ Plan B</button>`:''}${type==='concepto'?`<button class="v3-icon-btn" data-action="v3-edit" data-id="${id}" aria-label="Editar">✎</button>`:''}${type==='actividad'?`<button class="v3-icon-btn" data-action="edit-activity" data-id="${id}" aria-label="Editar">✎</button>`:''}${type==='transporte'?`<button class="v3-icon-btn" data-action="edit-transport" data-id="${id}" aria-label="Editar transporte">✎ Editar</button>`:''}${type==='hospedaje'?`<button class="v3-icon-btn" data-action="edit-hostel" data-id="${id}" aria-label="Editar hospedaje" title="Editar hotel, fechas y costo">✎ Editar</button>`:''}${['actividad','hospedaje','transporte'].includes(type)?`<button class="v3-icon-btn" data-action="delete-item" data-table="${type}" data-id="${id}" aria-label="Eliminar">×</button>`:''}</div>`}
+function v4BudgetTripNotice(notes){try{const raw=String(notes||'');if(!raw.startsWith('[TP4:'))return '';const end=raw.indexOf(']\n');if(end<0)return '';const meta=JSON.parse(raw.slice(5,end));const b=meta.presupuesto_recomendacion;if(!b)return '';const label=({avion:'Avión',autobus:'Autobús',auto:'Automóvil'})[b.modo_recomendado]||b.modo_recomendado;const status=b.dentro_presupuesto===true?'Dentro del presupuesto estimado':b.dentro_presupuesto===false?'La opción más económica supera tu presupuesto':'Tarifa por verificar';return `<div class=\"v510-budget-notice\"><strong>Plan generado con presupuesto de ${money(b.presupuesto_maximo)}</strong><span>Transporte recomendado: ${esc(label)} · ${esc(status)}</span><small>Estimación total para comparar: ${b.estimacion_total==null?'pendiente de calcular':money(b.estimacion_total)}. ${esc(b.mensaje||'Estimación orientativa; verifica tarifas y disponibilidad.')} ${esc((b.advertencias||[]).join(' '))}</small></div>`}catch(_){return ''}}
 function v3Planner(){if(!trip()||!state.plan)return v3Landing();const p=state.plan,t=p.viaje,ds=v3Days(),day=v3Day(),n=Math.max(1,ds.length);
 if(!day)return `<div class="v3-blank">No se pudieron crear los días del viaje. Revisa las fechas.</div>`;
 const meals=day.conceptos.filter(x=>['desayuno','comida','cena'].includes(x.tipo));
@@ -801,7 +804,7 @@ ${day.actividades.length?`<div class="v3-cost-list">${[...day.actividades].sort(
 <aside class="v3-right-plan"><section class="v3-budget-card"><span class="v3-kicker">PRESUPUESTO ESTIMADO</span><strong>${money(p.subtotal)}</strong><span>Más ${money(p.fondo_imprevistos)} para imprevistos</span><div class="v3-budget-line"></div><div class="v3-budget-bottom"><span>Dinero recomendado</span><b>${money(p.total_recomendado)}</b></div><button class="btn outline full" data-nav="resumen">Ver reparto y PDF</button></section>
 <section class="v3-ideas"><div class="v3-section-header"><div><span class="v3-kicker">IDEAS PARA ESTE DÍA</span><h3>Descubre y añade</h3></div></div><p>Selecciona una experiencia y decide el día y horario.</p>${t.destino==='Veracruz'?`<label class="v32-ideas-label" for="v32-plan-municipio">Sugerencias por municipio</label><select id="v32-plan-municipio" aria-label="Municipio para sugerencias">${municipalityChoices.map(x=>`<option value="${esc(x)}" ${selectedMunicipality===x?'selected':''}>${esc(x)}</option>`).join('')}</select>`:''}${suggestions.map(l=>`<div class="v3-idea"><div class="v3-idea-photo">${placePhoto(l,'')}</div><div><strong>${esc(l.nombre)}</strong><small>${esc(l.categoria)} · ${Number(l.precio_estimado)>0?'Referencia '+money(l.precio_estimado):'Consultar tarifa'}</small><button data-action="v3-place" data-id="${esc(l.id_lugar)}">Añadir al plan →</button></div></div>`).join('')||'<div class="v3-muted-box">No hay más recomendaciones cargadas para este destino.</div>'}<button class="btn outline full" data-nav="explorar">Explorar más lugares</button></section></aside></div></div>`}
 function v3Summary(){if(!trip()||!state.plan)return v3Landing();const p=state.plan,c=p.config,t=p.viaje;return `<div class="v3-shell"><div class="v3-trip-heading"><div><button class="v3-back" data-nav="planificar">← Volver al itinerario</button><span class="v3-kicker">RESUMEN DEL VIAJE</span><h1>Tu presupuesto completo</h1><p>${esc(t.nombre)} · ${p.dias.length} días · ${t.num_viajeros} viajeros</p></div><a class="btn primary" href="/api/viajes/${t.id_viaje}/plan/pdf" download>↓ Descargar PDF</a></div>
-<div class="v3-summary-grid"><section class="v3-panel"><span class="v3-kicker">DESGLOSE ESTIMADO</span><div class="v3-summary-categories">${Object.entries(p.categorias).map(([k,v])=>`<div class="v3-summary-line"><span>${CAT_LABELS[k]||k}</span><strong>${money(v)}</strong></div>`).join('')}</div><div class="v3-summary-total"><span>Total planeado</span><strong>${money(p.subtotal)}</strong></div>
+${v4BudgetTripNotice(t.notas)}<div class="v3-summary-grid"><section class="v3-panel"><span class="v3-kicker">DESGLOSE ESTIMADO</span><div class="v3-summary-categories">${Object.entries(p.categorias).map(([k,v])=>`<div class="v3-summary-line"><span>${CAT_LABELS[k]||k}</span><strong>${money(v)}</strong></div>`).join('')}</div><div class="v3-summary-total"><span>Total planeado</span><strong>${money(p.subtotal)}</strong></div>
  <div class="v33-scenarios"><strong>Escenarios de costo</strong><div><span>Mínimo</span><b>${money(p.escenarios?.minimo??p.subtotal)}</b></div><div><span>Elegido</span><b>${money(p.subtotal)}</b></div><div><span>Máximo</span><b>${money(p.escenarios?.maximo??p.subtotal)}</b></div><small>El mínimo y máximo incluyen rangos orientativos de hospedaje y transporte cuando existen. Son presupuestos estimados, no tarifas verificadas; los importes sin rango se mantienen constantes.</small></div>
  ${p.alertas_plan?.length?`<div class="v33-warnings"><strong>Revisa antes de descargar</strong>${p.alertas_plan.map(x=>`<p>⚠ ${esc(x.texto)}</p>`).join('')}</div>`:''}<p class="v3-explain">Se suma una sola vez: boletos, traslados, hotel por estancia, tres comidas diarias, actividades y otros gastos. Los pagos reales se registran aparte.</p><div class="v3-miniheading"><h3>Costos por día</h3></div>${p.dias.map((d,i)=>`<button class="v3-summary-day" data-action="v3-day-from-summary" data-index="${i}"><span>Día ${i+1} · ${dateES(d.fecha)}</span><b>${money(d.subtotal)}</b><span>→</span></button>`).join('')}</section>
 <aside class="v3-panel v3-split-panel"><span class="v3-kicker">DISTRIBUCIÓN DEL DINERO</span><h2>¿Quiénes pagarán?</h2><p>Viajan ${t.num_viajeros} personas, pero puedes elegir cuántas aportan.</p><form id="v3-config-form"><label>Personas que aportan</label><select name="pagadores">${Array.from({length:t.num_viajeros},(_,i)=>`<option value="${i+1}" ${p.pagadores===i+1?'selected':''}>${i+1} ${i===0?'persona':'personas'}</option>`).join('')}</select><label>Reserva para imprevistos</label><select name="reserva_pct">${[0,5,10,15,20,25,30].map(v=>`<option value="${v}" ${Number(c.reserva_pct)===v?'selected':''}>${v}%</option>`).join('')}</select><button class="btn outline full" type="submit">Actualizar cálculo</button></form>
@@ -884,6 +887,14 @@ document.addEventListener('change',e=>{
 init();
 
 // TravelPlanner Flex 4.0: automatic, editable trip drafts.
+function v4ToggleBudgetFields(){
+ const form=$('#v4-auto-form');if(!form)return;
+ const mode=form.querySelector('input[name="modo_presupuesto"]:checked')?.value||'sin_presupuesto';
+ const hasBudget=mode==='limite';
+ const budgetField=$('#v4-budget-limit');if(budgetField)budgetField.classList.toggle('v4-budget-hidden',!hasBudget);
+ const budgetInput=form.elements.presupuesto_maximo;if(budgetInput)budgetInput.required=hasBudget;
+ const transportField=$('#v4-manual-transport');if(transportField)transportField.classList.toggle('v4-budget-hidden',hasBudget);
+}
 function v4AutoForm(){
  const opts=state.destinations.map(x=>`<option value="${esc(x)}" ${x===(state.exploreDestination||'Veracruz')?'selected':''}>${esc(x)}</option>`).join('');
  const start=new Date(Date.now()+86400000).toISOString().slice(0,10),end=new Date(Date.now()+4*86400000).toISOString().slice(0,10);
@@ -900,9 +911,15 @@ function v4AutoForm(){
  ${input('fecha_inicio','Fecha de inicio','date',start,true)}
  ${input('fecha_fin','Fecha de regreso','date',end,true)}
  ${input('num_viajeros','Número de viajeros','number',1,true,'max="100"')}
- <div class="field"><label>Transporte principal</label><select name="medio"><option value="autobus">Autobús</option><option value="avion">Avión</option><option value="auto">Automóvil</option></select><small>El costo generado será una estimación, no una tarifa real.</small></div>
+ <div class="field v4-manual-transport" id="v4-manual-transport"><label>Transporte principal</label><select name="medio" id="v4-medio"><option value="autobus">Autobús</option><option value="avion">Avión</option><option value="auto">Automóvil</option></select><small>El costo generado será una estimación, no una tarifa real.</small></div>
  ${input('integrantes','Nombres de integrantes (uno por línea, opcional)','textarea','')}
  ${input('notas','Notas adicionales (opcional)','textarea','')}
+ </div>
+ <div class="v504-auto-options v510-budget-options">
+ <h3>¿Cómo quieres manejar tu presupuesto?</h3>
+ <label class="v510-budget-choice"><input type="radio" name="modo_presupuesto" value="sin_presupuesto" checked><span><strong>Sin presupuesto definido</strong><small>Generar como hasta ahora. Tú eliges si viajas en autobús, avión o automóvil.</small></span></label>
+ <label class="v510-budget-choice"><input type="radio" name="modo_presupuesto" value="limite"><span><strong>Tengo un presupuesto máximo</strong><small>Indica cuánto dinero tienes para todo el viaje y TravelPlanner recomendará el transporte que mejor se ajuste.</small></span></label>
+ <div class="field v510-budget-limit v4-budget-hidden" id="v4-budget-limit"><label>Presupuesto total para todo el grupo (MXN)</label><input type="number" name="presupuesto_maximo" min="1" max="100000000" step="100" placeholder="Ej. 20000"><small>Incluye transporte, hospedaje, comidas, actividades y un margen estimado del 15%. El sistema comparará avión, autobús y automóvil.</small></div>
  </div>
  <div class="v504-auto-options">
  <h3>¿Qué quieres que incluya tu itinerario?</h3>
@@ -918,6 +935,7 @@ function v4AutoForm(){
  <div class="form-actions"><button type="button" class="btn outline" data-action="close">Cancelar</button><button type="submit" class="btn primary">✦ Generar itinerario</button></div>
  </form>`,true);
  v4AutoMunicipios($('#v4-destino').value);
+ v4ToggleBudgetFields();
 }
 
 async function v41ManualMunicipios(region,selected=''){
@@ -934,6 +952,11 @@ async function v4SubmitAuto(form){
  const data=Object.fromEntries(new FormData(form).entries());
  data.num_viajeros=Number(data.num_viajeros);
  data.integrantes=String(data.integrantes||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ data.modo_presupuesto=data.modo_presupuesto||'sin_presupuesto';
+ if(data.modo_presupuesto==='limite'){
+  data.presupuesto_maximo=Number(data.presupuesto_maximo);
+  if(!Number.isFinite(data.presupuesto_maximo)||data.presupuesto_maximo<=0){toast('Escribe un presupuesto máximo mayor que $0 MXN.',true);return;}
+ }else{data.presupuesto_maximo=null;}
  for(const name of ['incluir_transporte','incluir_hospedaje','incluir_comidas','incluir_actividades']){
   data[name]=Boolean(form.elements[name]?.checked);
  }
@@ -945,7 +968,11 @@ async function v4SubmitAuto(form){
   closeModal();await loadTrips(result.id_viaje);state.dayIndex=0;go('planificar');
   const warnings=result.fuentes?.avisos||[];
   const originWarning=warnings.find(x=>/ciudad de origen|no se pudo localizar/i.test(x));
-  toast(originWarning|| (warnings.length?'Itinerario creado. '+warnings[0]:'Itinerario creado. Puedes editar comidas, actividades y servicios pendientes.'));
+  const budgetInfo=result.fuentes?.presupuesto;
+  if(budgetInfo){
+   const modeLabel=({avion:'avión',autobus:'autobús',auto:'automóvil'})[budgetInfo.modo_recomendado]||budgetInfo.modo_recomendado;
+   toast(`Itinerario creado. Transporte recomendado: ${modeLabel}. ${budgetInfo.mensaje||''}`);
+  }else toast(originWarning|| (warnings.length?'Itinerario creado. '+warnings[0]:'Itinerario creado. Puedes editar comidas, actividades y servicios pendientes.'));
   if(warnings.length)console.warn('TravelPlanner Flex · avisos del generador:',warnings);
  }catch(e){fail(e);btn.disabled=false;btn.textContent='✦ Generar itinerario';}
 }
