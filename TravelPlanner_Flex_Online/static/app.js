@@ -769,7 +769,7 @@ function v3ScheduleTimeline(day){
  let previousEnd=-1;
  return `<div class="v502-timeline">${entries.map((x,i)=>{const [hh,mm]=String(x.time).split(':').map(Number);const start=(hh||0)*60+(mm||0),end=start+x.duration;const overlap=start<previousEnd;previousEnd=Math.max(previousEnd,end);const name=x.placeId?`<span data-google-place-name data-place-id="${esc(x.placeId)}">${esc(x.name)}</span>`:esc(x.name);const price=x.pricePlaceId?`<small data-google-place-price data-place-id="${esc(x.pricePlaceId)}">Consultando rango de Google Maps…</small>`:'';return `<div class="v502-timeline-item ${overlap?'has-overlap':''}"><div class="v502-timeline-time">${esc(x.time)}<small>${v3TimeEnd(x.time,x.duration)}</small></div><div class="v502-timeline-dot">${x.icon}</div><div class="v502-timeline-copy"><strong>${name}</strong><small>${x.kind==='meal'?'Comida':'Actividad'} · ${esc(x.detail)}</small>${price}${overlap?'<em>Posible cruce de horario</em>':''}</div></div>`}).join('')}</div>`;
 }
-function v3GroupItem(type,label,amount,id,detail=''){return `<div class="v3-cost-line"><div><strong>${esc(label)}</strong><small>${esc(detail)}</small></div><span>${money(amount)}</span>${type==='actividad'?`<button type="button" class="v3-planb-inline" data-action="planb" data-id="${id}" title="Buscar una alternativa para esta actividad">↗ Plan B</button>`:''}${type==='concepto'?`<button class="v3-icon-btn" data-action="v3-edit" data-id="${id}" aria-label="Editar">✎</button>`:''}${type==='actividad'?`<button class="v3-icon-btn" data-action="edit-activity" data-id="${id}" aria-label="Editar">✎</button>`:''}${type==='transporte'?`<button class="v3-icon-btn" data-action="edit-transport" data-id="${id}" aria-label="Editar transporte">✎ Editar</button>`:''}${type==='hospedaje'?`<button class="v3-icon-btn" data-action="edit-hostel" data-id="${id}" aria-label="Editar hospedaje" title="Editar hotel, fechas y costo">✎ Editar</button>`:''}${['actividad','hospedaje','transporte'].includes(type)?`<button class="v3-icon-btn" data-action="delete-item" data-table="${type}" data-id="${id}" aria-label="Eliminar">×</button>`:''}</div>`}
+function v3GroupItem(type,label,amount,id,detail='',amountLabel=''){const shown=amountLabel?`<span class="v3-pending-price">${esc(amountLabel)}</span>`:`<span>${money(amount)}</span>`;return `<div class="v3-cost-line"><div><strong>${esc(label)}</strong><small>${esc(detail)}</small></div>${shown}${type==='actividad'?`<button type="button" class="v3-planb-inline" data-action="planb" data-id="${id}" title="Buscar una alternativa para esta actividad">↗ Plan B</button>`:''}${type==='concepto'?`<button class="v3-icon-btn" data-action="v3-edit" data-id="${id}" aria-label="Editar">✎</button>`:''}${type==='actividad'?`<button class="v3-icon-btn" data-action="edit-activity" data-id="${id}" aria-label="Editar">✎</button>`:''}${type==='transporte'?`<button class="v3-icon-btn" data-action="edit-transport" data-id="${id}" aria-label="Editar transporte">✎ Editar</button>`:''}${type==='hospedaje'?`<button class="v3-icon-btn" data-action="edit-hostel" data-id="${id}" aria-label="Editar hospedaje" title="Editar hotel, fechas y costo">✎ Editar</button>`:''}${['actividad','hospedaje','transporte'].includes(type)?`<button class="v3-icon-btn" data-action="delete-item" data-table="${type}" data-id="${id}" aria-label="Eliminar">×</button>`:''}</div>`}
 function v3Planner(){if(!trip()||!state.plan)return v3Landing();const p=state.plan,t=p.viaje,ds=v3Days(),day=v3Day(),n=Math.max(1,ds.length);
 if(!day)return `<div class="v3-blank">No se pudieron crear los días del viaje. Revisa las fechas.</div>`;
 const meals=day.conceptos.filter(x=>['desayuno','comida','cena'].includes(x.tipo));
@@ -780,7 +780,7 @@ const selectedMunicipality=t.destino==='Veracruz'?(state.v32PlanMunicipio||'Todo
 const suggestions=state.catalog.filter(l=>l.ciudad===t.destino&&classifyPlace(l)!=='Gastronomía')
  .filter(l=>selectedMunicipality==='Todos'||String(l.etiquetas||'').includes('Municipio '+selectedMunicipality))
  .filter(l=>!day.actividades.some(a=>a.lugar_id===l.id_lugar)).slice(0,6);
-const otherLines=[...other.filter(x=>!x.vinculado).map(x=>v3GroupItem('concepto',x.nombre,x.total,x.id_concepto,PLANNER_TYPES[x.tipo]?.[0]||x.tipo)),
+const otherLines=[...other.filter(x=>!x.vinculado).map(x=>v3GroupItem('concepto',x.nombre,x.total,x.id_concepto,PLANNER_TYPES[x.tipo]?.[0]||x.tipo,x.tarifa_pendiente?'Tarifa pendiente de verificar':'')),
  ...day.hospedajes.map(x=>v3HotelGroupItem(x)),
  ...day.transportes.map(x=>v3GroupItem('transporte','Transporte: '+x.origen+' → '+x.destino,x.costo,x.id_transporte,(x.fecha_hora_salida||'').slice(11,16)+' · Monto total del traslado'))];
 return `<div class="v3-shell"><div class="v3-trip-heading"><div><button class="v3-back" data-nav="inicio">← Mis viajes</button><span class="v3-kicker">PLANIFICACIÓN DEL VIAJE</span><h1>${esc(t.nombre)}</h1><p>${esc(t.destino)} · ${dateES(t.fecha_inicio)} – ${dateES(t.fecha_fin)} · ${t.num_viajeros} viajeros</p></div><div class="v34-trip-buttons"><button class="btn outline" data-action="edit-trip" data-id="${t.id_viaje}">✎ Editar viaje</button><button class="btn outline" data-action="weather">☂ Verificar clima</button><button class="btn primary" data-nav="resumen">Ver resumen →</button></div></div>
@@ -896,7 +896,7 @@ function v4AutoForm(){
  <div class="field"><label>Estado de destino</label><select id="v4-destino" name="destino" required>${opts}</select></div>
  <div class="field"><label>Municipio / alcaldía (opcional)</label><select name="municipio" id="v4-municipio"><option value="">Sin municipio específico</option></select><small id="v4-municipio-status">Consultando catálogo…</small></div>
  <div class="field"><label>Estado de origen</label><select name="origen_estado" required>${opts}</select></div>
- ${input('origen_ciudad','Ciudad de origen (opcional)','text','')}
+ <div class="field"><label>Ciudad de origen (recomendado)</label><input name="origen_ciudad" type="text" placeholder="Ej. Guadalajara"><small>Se geocodificará la ciudad para estimar mejor la distancia. Si la dejas vacía o no se localiza, se usará el centro del estado y se mostrará un aviso.</small></div>
  ${input('fecha_inicio','Fecha de inicio','date',start,true)}
  ${input('fecha_fin','Fecha de regreso','date',end,true)}
  ${input('num_viajeros','Número de viajeros','number',1,true,'max="100"')}
@@ -944,7 +944,8 @@ async function v4SubmitAuto(form){
   const result=await api('/api/viajes/automatico',{method:'POST',body:data});
   closeModal();await loadTrips(result.id_viaje);state.dayIndex=0;go('planificar');
   const warnings=result.fuentes?.avisos||[];
-  toast(warnings.length?'Itinerario creado. '+warnings[0]:'Itinerario creado. Puedes editar comidas, actividades y servicios pendientes.');
+  const originWarning=warnings.find(x=>/ciudad de origen|no se pudo localizar/i.test(x));
+  toast(originWarning|| (warnings.length?'Itinerario creado. '+warnings[0]:'Itinerario creado. Puedes editar comidas, actividades y servicios pendientes.'));
   if(warnings.length)console.warn('TravelPlanner Flex · avisos del generador:',warnings);
  }catch(e){fail(e);btn.disabled=false;btn.textContent='✦ Generar itinerario';}
 }
