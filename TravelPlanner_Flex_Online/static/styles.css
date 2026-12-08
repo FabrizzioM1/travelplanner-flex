@@ -303,3 +303,21 @@ body{background:#f5f8f8}
 .v43-weather-day b{color:var(--teal-dark,#128b82)}
 .v43-weather-day small{font-size:.76rem;color:var(--muted,#607486)}
 @media(max-width:650px){.v43-tools{width:100%}.v43-tools .btn{flex:1}.v43-weather-grid{grid-template-columns:1fr 1fr}}
+
+/* TravelPlanner Flex 5.0 — Google Places results */
+.v50-google-results{display:grid;gap:12px;max-height:min(62vh,620px);overflow:auto;padding:2px}
+.v50-google-place{border:1px solid var(--v3-border,#e4ebed);border-radius:14px;padding:14px;background:#fff;display:grid;gap:10px}
+.v50-google-place-main{display:flex;gap:12px;align-items:flex-start}
+.v50-google-icon{width:38px;height:38px;flex:0 0 38px;border-radius:11px;background:#e9f5f3;display:grid;place-items:center;font-size:19px}
+.v50-google-place-copy{min-width:0;flex:1}
+.v50-google-place-copy strong{display:block;color:var(--v3-ink,#173347);font-size:14px}
+.v50-google-place-copy small,.v50-google-place-copy p{display:block;color:var(--v3-muted,#647784);font-size:12px;margin:4px 0 0;line-height:1.45}
+.v50-google-place-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.v50-google-place-actions a,.v50-google-disclosure a{color:#087e79;font-size:12px;font-weight:650;text-decoration:none}
+.v50-google-attribution{font-family:Roboto,Arial,sans-serif;font-size:13px;font-weight:400;color:#5e5e5e;margin:12px 0 4px;white-space:nowrap}
+.v50-google-disclosure{font-size:11px;line-height:1.5;color:var(--v3-muted,#647784);margin:6px 0}
+.v50-google-detail{border:1px solid #e4ebed;border-radius:14px;padding:16px;display:grid;gap:8px}
+.v50-google-detail h3{margin:0;color:var(--v3-ink,#173347)}
+.v50-google-detail p{margin:0;color:var(--v3-muted,#647784);font-size:13px}
+.v50-google-detail .btn{margin-top:8px;width:max-content}
+@media(max-width:560px){.v50-google-place-actions{align-items:stretch}.v50-google-place-actions .btn{width:100%}}
