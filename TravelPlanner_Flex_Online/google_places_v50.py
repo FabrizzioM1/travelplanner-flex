@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from decimal import Decimal, InvalidOperation
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -21,12 +22,14 @@ SEARCH_FIELDS = (
     "places.id,places.displayName,places.formattedAddress,places.location,"
     "places.primaryTypeDisplayName,places.googleMapsUri"
 )
+# priceRange es el rango monetario que Places API puede devolver para un
+# establecimiento. Es un campo Enterprise; si la clave no lo permite, se
+# repite la búsqueda con campos básicos para conservar los resultados.
+SEARCH_FIELDS_WITH_PRICE = SEARCH_FIELDS + ",places.priceRange"
 DETAIL_FIELDS = (
     "id,displayName,formattedAddress,location,primaryTypeDisplayName,googleMapsUri"
 )
-# Campos de nivel Enterprise. Si la clave de demostración no los permite,
-# se vuelve a consultar solo los campos básicos para no romper la ficha.
-DETAIL_FIELDS_EXTENDED = DETAIL_FIELDS + ",priceLevel,regularOpeningHours"
+DETAIL_FIELDS_EXTENDED = DETAIL_FIELDS + ",priceLevel,priceRange,regularOpeningHours"
 PLACE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{10,256}$")
 
 
@@ -85,6 +88,39 @@ def _text(value) -> str:
     return str(value or "").strip()
 
 
+def _money_amount(value: dict | None) -> Decimal | None:
+    """Convierte google.type.Money a Decimal sin perder los nanos."""
+    if not isinstance(value, dict):
+        return None
+    try:
+        units = Decimal(str(value.get("units") or "0"))
+        nanos = Decimal(str(value.get("nanos") or 0)) / Decimal("1000000000")
+        amount = units + nanos
+        return amount if amount >= 0 else None
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+
+
+def _normalise_price_range(value: dict | None) -> dict | None:
+    """Normaliza priceRange; no inventa valores cuando Google no los entrega."""
+    if not isinstance(value, dict):
+        return None
+    start = value.get("startPrice") or {}
+    end = value.get("endPrice") or {}
+    minimum = _money_amount(start)
+    maximum = _money_amount(end)
+    currency = str(start.get("currencyCode") or end.get("currencyCode") or "").strip().upper()
+    if minimum is None and maximum is None:
+        return None
+    if not currency:
+        return None
+    return {
+        "min": float(minimum) if minimum is not None else None,
+        "max": float(maximum) if maximum is not None else None,
+        "currency": currency,
+    }
+
+
 def _normalise(place: dict) -> dict | None:
     place_id = str(place.get("id") or "").strip()
     if not PLACE_ID_RE.fullmatch(place_id):
@@ -101,6 +137,7 @@ def _normalise(place: dict) -> dict | None:
         "lat": loc.get("latitude"),
         "lon": loc.get("longitude"),
         "price_level": str(place.get("priceLevel") or "").strip(),
+        "price_range": _normalise_price_range(place.get("priceRange")),
         "horarios": [str(x) for x in (opening.get("weekdayDescriptions") or []) if str(x).strip()],
         "google_maps_url": str(place.get("googleMapsUri") or "").strip()
             or f"https://www.google.com/maps/search/?api=1&query=restaurant&query_place_id={quote(place_id)}",
@@ -143,8 +180,15 @@ def register_google_places(app, destinos: dict):
                 "circle": {"center": {"latitude": float(center[0]), "longitude": float(center[1])}, "radius": 30000.0}
             }
 
+        price_range_field_requested = True
         try:
-            payload = _google_request(SEARCH_URL, "POST", body, SEARCH_FIELDS)
+            try:
+                payload = _google_request(SEARCH_URL, "POST", body, SEARCH_FIELDS_WITH_PRICE)
+            except PlacesProviderError:
+                # La Demo Key o el proyecto pueden no tener habilitado el SKU
+                # Enterprise. Reintentamos sin priceRange para no romper la búsqueda.
+                price_range_field_requested = False
+                payload = _google_request(SEARCH_URL, "POST", body, SEARCH_FIELDS)
         except PlacesProviderError as exc:
             return jsonify({"error": str(exc)}), exc.status
 
@@ -157,8 +201,9 @@ def register_google_places(app, destinos: dict):
         return jsonify({
             "resultados": results,
             "fuente": "Google Maps",
-            "aviso": "Resultados de Google Maps. La búsqueda se ordena principalmente por relevancia, distancia y prominencia. Google Places no proporciona aquí precios de menú, disponibilidad de mesas ni reservaciones.",
+            "aviso": "Resultados de Google Maps. El rango monetario se muestra únicamente cuando Places API lo devuelve para ese establecimiento. No representa el precio de cada platillo ni una reservación.",
             "atribucion": "Google Maps",
+            "price_range_field_requested": price_range_field_requested,
             "total": len(results),
         })
 
@@ -170,9 +215,8 @@ def register_google_places(app, destinos: dict):
         url = DETAILS_URL.format(quote(place_id, safe=""))
         extended = True
         try:
-            # priceLevel y regularOpeningHours pueden requerir un SKU Enterprise.
-            # Intentamos obtenerlos, pero mantenemos la ficha básica si la clave
-            # de demostración no tiene habilitados esos campos.
+            # priceRange, priceLevel y regularOpeningHours pertenecen a campos
+            # de nivel Enterprise. Si la clave no tiene acceso, se mantiene la ficha básica.
             try:
                 payload = _google_request(url, "GET", None, DETAIL_FIELDS_EXTENDED)
             except PlacesProviderError:
@@ -183,5 +227,6 @@ def register_google_places(app, destinos: dict):
         item = _normalise(payload)
         if not item:
             return jsonify({"error": "Google Maps no devolvió una ficha válida para este establecimiento."}), 404
-        item["datos_comerciales_disponibles"] = extended and bool(item.get("price_level") or item.get("horarios"))
+        item["datos_comerciales_disponibles"] = extended and bool(item.get("price_level") or item.get("price_range") or item.get("horarios"))
+        item["price_range_available"] = bool(item.get("price_range"))
         return jsonify({"lugar": item, "fuente": "Google Maps", "atribucion": "Google Maps"})
