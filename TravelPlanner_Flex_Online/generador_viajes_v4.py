@@ -211,6 +211,173 @@ def _unique_meal_assignments(google_restaurants, catalog_food, day_count, seed=0
     return assignments
 
 
+
+def recommend_transport_for_budget(
+    budget, distance_km, people, nights, day_count, destination, municipality='',
+    include_hotel=True, include_meals=True, include_activities=True,
+    meal_source='google', google_restaurants=None, points=None,
+    activity_preference='Todas', seed=0, reserve_pct=15, center=None,
+):
+    """Recommend a transport mode against the user's total trip budget.
+
+    Uses the same transparent planning ranges as the automatic itinerary. It is
+    not a live quote. If a Google restaurant has no MXN price range, a modest
+    meal allowance is used only for mode selection and is explicitly reported;
+    the restaurant's saved price remains unavailable/zero until the user edits it.
+    """
+    budget = float(budget)
+    people = max(1, int(people or 1))
+    nights = max(0, int(nights or 0))
+    day_count = max(1, int(day_count or 1))
+    points = [dict(x) for x in (points or [])]
+    if center:
+        def _point_distance(item):
+            try:
+                if item.get('lat') is None or item.get('lon') is None:
+                    return 1e6
+                return haversine(float(center[0]), float(center[1]), float(item['lat']), float(item['lon']))
+            except (TypeError, ValueError):
+                return 1e6
+        points.sort(key=lambda item: (_point_distance(item), str(item.get('nombre') or '')))
+    unique_points = {}
+    for item in points:
+        unique_points.setdefault(norm(str(item.get('nombre') or '')), item)
+    points = list(unique_points.values())
+    google_restaurants = list(google_restaurants or [])
+    components = {'hospedaje': 0.0, 'alimentacion': 0.0, 'actividades': 0.0}
+    notes = []
+
+    if include_hotel and nights:
+        _low, mid, _high = _hotel_nightly_range(destination, municipality)
+        components['hospedaje'] = float(mid * nights)  # one room assumption, same as generator
+
+    missing_google_prices = 0
+    if include_meals:
+        catalog_food = [x for x in points if _is_food(x)]
+        assignments = _unique_meal_assignments(
+            google_restaurants if meal_source == 'google' else [],
+            catalog_food, day_count, seed=seed)
+        allowances = (100.0, 180.0, 140.0)
+        for index, assignment in enumerate(assignments):
+            meal_allowance = allowances[index % 3]
+            google_item = assignment.get('google')
+            catalog_item = assignment.get('catalog')
+            if google_item:
+                price_range = _google_price_range(google_item)
+                if price_range:
+                    per_person = (price_range[0] + price_range[1]) / 2
+                else:
+                    # Planning allowance only; do not store it as a Google price.
+                    per_person = meal_allowance
+                    missing_google_prices += 1
+            elif catalog_item:
+                per_person = meal_allowance
+            else:
+                # Reserve a basic meal allowance even when a restaurant is still pending.
+                per_person = meal_allowance
+            components['alimentacion'] += per_person * people
+        if missing_google_prices:
+            notes.append(
+                f'{missing_google_prices} comida(s) sin rango de Google usan una asignación provisional '
+                'solo para comparar el presupuesto; no se presenta como precio del restaurante ni se guarda como tarifa.'
+            )
+
+    unpriced_activities = 0
+    if include_activities:
+        attractions = [x for x in points if not _is_food(x) and not _is_hotel(x)
+                       and str(x.get('categoria') or '') not in ('Compras',)
+                       and _activity_matches(x, activity_preference)]
+        slots = 1 if day_count == 1 else max(1, 2 * day_count - 2)
+        selected_activities = attractions[:slots]
+        unpriced_activities += max(0, slots - len(selected_activities))
+        for item in selected_activities:
+            try:
+                activity_price = max(0.0, float(item.get('precio_estimado') or 0))
+                components['actividades'] += activity_price * people
+                if activity_price <= 0:
+                    unpriced_activities += 1
+            except (TypeError, ValueError):
+                unpriced_activities += 1
+        if unpriced_activities:
+            notes.append(
+                f'{unpriced_activities} actividad(es) sin tarifa registrada no se suman al cálculo; '
+                'verifica si son gratuitas o requieren pago.'
+            )
+
+    base = sum(components.values())
+    candidates = {}
+    if distance_km is not None:
+        for mode in ('avion', 'autobus', 'auto'):
+            (low_unit, unit, high_unit), basis = _transport_range(mode, distance_km)
+            if mode == 'avion' and (unit <= 0 or high_unit <= 0):
+                candidates[mode] = {
+                    'disponible': False, 'transporte_estimado': None,
+                    'total_estimado': None,
+                    'motivo': 'Ruta corta: hay que verificar aeropuertos y disponibilidad antes de estimar un vuelo.'
+                }
+                continue
+            passenger_count = 1 if mode == 'auto' else people
+            transport_total = round(float(unit) * passenger_count * 2, 2)
+            total_before_reserve = base + transport_total
+            total_with_reserve = round(total_before_reserve * (1 + reserve_pct / 100), 2)
+            candidates[mode] = {
+                'disponible': True,
+                'transporte_estimado': transport_total,
+                'total_estimado': total_with_reserve,
+                'rango_transporte': [round(float(low_unit) * passenger_count * 2, 2),
+                                    round(float(high_unit) * passenger_count * 2, 2)],
+                'base_sin_transporte': round(base, 2),
+                'reserva_pct': reserve_pct,
+                'base_por_categoria': {k: round(v, 2) for k, v in components.items()},
+                'base_transporte': basis,
+            }
+
+    priority = ('avion', 'autobus', 'auto')
+    available = [m for m in priority if candidates.get(m, {}).get('disponible')]
+    if not available:
+        return {
+            'presupuesto_maximo': round(budget, 2), 'modo_recomendado': 'autobus',
+            'estimacion_total': None, 'dentro_presupuesto': None,
+            'estimaciones_por_medio': candidates,
+            'base_por_categoria': {k: round(v, 2) for k, v in components.items()},
+            'advertencias': notes + ['No se pudo calcular la distancia de origen al destino; se dejó autobús como opción inicial, pero debes verificar la ruta y su tarifa.'],
+            'mensaje': 'No fue posible comparar medios de transporte porque falta una distancia confiable.'
+        }
+
+    feasible = [m for m in priority if m in available and candidates[m]['total_estimado'] <= budget]
+    if feasible:
+        selected = feasible[0]  # avión si cabe; si no, autobús; después automóvil.
+        within = True
+        rationale = 'Se recomienda avión porque su estimación cabe en el presupuesto.' if selected == 'avion' else (
+            'Se recomienda autobús: el avión rebasa el presupuesto y el autobús sí cabe.' if selected == 'autobus' else
+            'Se recomienda automóvil: avión y autobús rebasan el presupuesto, pero el costo estimado del vehículo sí cabe.')
+    else:
+        selected = min(available, key=lambda m: candidates[m]['total_estimado'])
+        within = False
+        rationale = 'Ninguna opción estimada cabe en el presupuesto; se seleccionó la de menor costo para reducir el excedente.'
+
+    selected_total = candidates[selected]['total_estimado']
+    notes.append(rationale)
+    if not include_hotel:
+        notes.append('El cálculo no incluye hospedaje porque se desactivó esa sección.')
+    if not include_meals:
+        notes.append('El cálculo no incluye alimentación porque se desactivó esa sección.')
+    if not include_activities:
+        notes.append('El cálculo no incluye actividades porque se desactivó esa sección.')
+    return {
+        'presupuesto_maximo': round(budget, 2),
+        'modo_recomendado': selected,
+        'estimacion_total': round(selected_total, 2),
+        'dentro_presupuesto': within,
+        'diferencia_presupuesto': round(budget - selected_total, 2),
+        'base_por_categoria': {k: round(v, 2) for k, v in components.items()},
+        'reserva_pct': reserve_pct,
+        'estimaciones_por_medio': candidates,
+        'advertencias': notes,
+        'mensaje': f"{rationale} Total orientativo con reserva: ${selected_total:,.0f} MXN frente a un presupuesto de ${budget:,.0f} MXN."
+    }
+
+
 def generate(db, tid, p, points, center, rows, options=None, google_restaurants=None, google_hotels=None):
     """Crea un borrador en tablas existentes; opciones faltantes quedan pendientes."""
     options = options or {}
@@ -291,6 +458,7 @@ def generate(db, tid, p, points, center, rows, options=None, google_restaurants=
                 f'Rango orientativo: {low_unit:,.0f}–{high_unit:,.0f} MXN {range_basis}. '
                 f'Estimación central: {unit:,.0f} MXN. Para {passenger_count} '
                 f'{"vehículo" if mode == "auto" else "pasajeros"}: ${total:,.0f} MXN. '
+                + ('Recomendación seleccionada según el presupuesto total indicado. ' if options.get('modo_presupuesto') == 'limite' else '') +
                 'Estimación de TravelPlanner Flex, no cotización, tarifa ni boleto confirmado; '
                 'el precio real depende de fecha, operador, disponibilidad, equipaje y anticipación.'
             ) if km is not None and unit > 0 else (
