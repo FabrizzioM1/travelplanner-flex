@@ -1,0 +1,171 @@
+"""Google Places API (New) para TravelPlanner Flex 5.0.
+
+Usa GOOGLE_MAPS_DEMO_KEY en el backend. No almacena nombres, direcciones,
+coordenadas ni otros contenidos de Google. Solo se permite conservar el Place ID,
+que se guarda en el campo actividad.lugar como `google_place_id:<id>`.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+from flask import jsonify, request
+
+SEARCH_URL = "https://places.googleapis.com/v1/places:searchText"
+DETAILS_URL = "https://places.googleapis.com/v1/places/{}"
+SEARCH_FIELDS = (
+    "places.id,places.displayName,places.formattedAddress,places.location,"
+    "places.primaryTypeDisplayName,places.googleMapsUri"
+)
+DETAIL_FIELDS = (
+    "id,displayName,formattedAddress,location,primaryTypeDisplayName,googleMapsUri"
+)
+PLACE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{10,256}$")
+
+
+class PlacesProviderError(Exception):
+    def __init__(self, message: str, status: int = 502):
+        super().__init__(message)
+        self.status = status
+
+
+def _api_key() -> str:
+    return os.environ.get("GOOGLE_MAPS_DEMO_KEY", "").strip()
+
+
+def _google_request(url: str, method: str, payload: dict | None = None, fields: str = "") -> dict:
+    key = _api_key()
+    if not key:
+        raise PlacesProviderError(
+            "Google Places no está configurado. Revisa GOOGLE_MAPS_DEMO_KEY en Render.", 503
+        )
+    headers = {
+        "X-Goog-Api-Key": key,
+        "X-Goog-FieldMask": fields,
+        "Accept": "application/json",
+    }
+    data = None
+    if payload is not None:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json; charset=utf-8"
+    req = Request(url, data=data, headers=headers, method=method)
+    try:
+        with urlopen(req, timeout=12) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        try:
+            body = json.loads(exc.read().decode("utf-8"))
+            message = body.get("error", {}).get("message", "")
+        except Exception:
+            message = ""
+        if exc.code == 429:
+            raise PlacesProviderError(
+                "Se alcanzó el límite diario de Google Places. Inténtalo mañana o usa OpenStreetMap.", 429
+            )
+        if exc.code in (400, 403):
+            raise PlacesProviderError(
+                "Google rechazó la consulta. Verifica que GOOGLE_MAPS_DEMO_KEY sea válida y que Places API (New) esté disponible para la Demo Key. "
+                + (message[:220] if message else ""), 502
+            )
+        raise PlacesProviderError("Google Places no pudo completar la búsqueda. Inténtalo de nuevo.", 502)
+    except (URLError, TimeoutError, json.JSONDecodeError):
+        raise PlacesProviderError("No fue posible conectar con Google Places. Inténtalo de nuevo.", 502)
+
+
+def _text(value) -> str:
+    if isinstance(value, dict):
+        return str(value.get("text") or "").strip()
+    return str(value or "").strip()
+
+
+def _normalise(place: dict) -> dict | None:
+    place_id = str(place.get("id") or "").strip()
+    if not PLACE_ID_RE.fullmatch(place_id):
+        return None
+    loc = place.get("location") or {}
+    return {
+        "id": place_id,
+        "nombre": _text(place.get("displayName")) or "Establecimiento",
+        "direccion": str(place.get("formattedAddress") or "").strip(),
+        "tipo": _text(place.get("primaryTypeDisplayName")),
+        "lat": loc.get("latitude"),
+        "lon": loc.get("longitude"),
+        "google_maps_url": str(place.get("googleMapsUri") or "").strip()
+            or f"https://www.google.com/maps/search/?api=1&query=restaurant&query_place_id={quote(place_id)}",
+    }
+
+
+def register_google_places(app, destinos: dict):
+    @app.get("/api/google-places/search")
+    def google_places_search():
+        destination = str(request.args.get("destino") or "").strip()[:100]
+        municipality = str(request.args.get("municipio") or "").strip()[:100]
+        query = str(request.args.get("q") or "").strip()[:120]
+        try:
+            lat = float(request.args["lat"]) if request.args.get("lat") else None
+            lon = float(request.args["lon"]) if request.args.get("lon") else None
+            if (lat is None) != (lon is None):
+                raise ValueError
+            if lat is not None and not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError
+        except (ValueError, TypeError):
+            return jsonify({"error": "Las coordenadas de búsqueda no son válidas."}), 400
+
+        if not query:
+            area = ", ".join(x for x in (municipality, destination, "México") if x)
+            if not destination:
+                return jsonify({"error": "Selecciona un destino para buscar restaurantes."}), 400
+            query = f"restaurantes y cafeterías en {area}"
+        elif "México" not in query and destination:
+            area = ", ".join(x for x in (municipality, destination, "México") if x)
+            query = f"{query} en {area}"
+
+        body = {"textQuery": query, "pageSize": 10, "languageCode": "es", "regionCode": "MX"}
+        if lat is not None:
+            body["locationBias"] = {
+                "circle": {"center": {"latitude": lat, "longitude": lon}, "radius": 5000.0}
+            }
+        elif destination in destinos:
+            center = destinos[destination]
+            body["locationBias"] = {
+                "circle": {"center": {"latitude": float(center[0]), "longitude": float(center[1])}, "radius": 30000.0}
+            }
+
+        try:
+            payload = _google_request(SEARCH_URL, "POST", body, SEARCH_FIELDS)
+        except PlacesProviderError as exc:
+            return jsonify({"error": str(exc)}), exc.status
+
+        results = []
+        for raw in payload.get("places", []) or []:
+            item = _normalise(raw)
+            if item:
+                results.append(item)
+        # No se guarda ni cachea contenido de Google; solo se devuelve para la consulta actual.
+        return jsonify({
+            "resultados": results,
+            "fuente": "Google Maps",
+            "aviso": "Resultados de Google Maps. La búsqueda se ordena principalmente por relevancia, distancia y prominencia. Google Places no proporciona aquí precios de menú, disponibilidad de mesas ni reservaciones.",
+            "atribucion": "Google Maps",
+            "total": len(results),
+        })
+
+    @app.get("/api/google-places/details")
+    def google_places_details():
+        place_id = str(request.args.get("place_id") or "").strip()
+        if not PLACE_ID_RE.fullmatch(place_id):
+            return jsonify({"error": "El identificador del establecimiento no es válido."}), 400
+        try:
+            payload = _google_request(
+                DETAILS_URL.format(quote(place_id, safe="")), "GET", None, DETAIL_FIELDS
+            )
+        except PlacesProviderError as exc:
+            return jsonify({"error": str(exc)}), exc.status
+        item = _normalise(payload)
+        if not item:
+            return jsonify({"error": "Google Maps no devolvió una ficha válida para este establecimiento."}), 404
+        return jsonify({"lugar": item, "fuente": "Google Maps", "atribucion": "Google Maps"})
