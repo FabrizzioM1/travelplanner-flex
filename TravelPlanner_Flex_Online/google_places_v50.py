@@ -24,6 +24,9 @@ SEARCH_FIELDS = (
 DETAIL_FIELDS = (
     "id,displayName,formattedAddress,location,primaryTypeDisplayName,googleMapsUri"
 )
+# Campos de nivel Enterprise. Si la clave de demostración no los permite,
+# se vuelve a consultar solo los campos básicos para no romper la ficha.
+DETAIL_FIELDS_EXTENDED = DETAIL_FIELDS + ",priceLevel,regularOpeningHours"
 PLACE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{10,256}$")
 
 
@@ -87,6 +90,9 @@ def _normalise(place: dict) -> dict | None:
     if not PLACE_ID_RE.fullmatch(place_id):
         return None
     loc = place.get("location") or {}
+    opening = place.get("regularOpeningHours") or {}
+    # El nombre, dirección y horario se devuelven solo para mostrarlos en esta
+    # consulta. La aplicación conserva únicamente el Place ID en la base de datos.
     return {
         "id": place_id,
         "nombre": _text(place.get("displayName")) or "Establecimiento",
@@ -94,6 +100,8 @@ def _normalise(place: dict) -> dict | None:
         "tipo": _text(place.get("primaryTypeDisplayName")),
         "lat": loc.get("latitude"),
         "lon": loc.get("longitude"),
+        "price_level": str(place.get("priceLevel") or "").strip(),
+        "horarios": [str(x) for x in (opening.get("weekdayDescriptions") or []) if str(x).strip()],
         "google_maps_url": str(place.get("googleMapsUri") or "").strip()
             or f"https://www.google.com/maps/search/?api=1&query=restaurant&query_place_id={quote(place_id)}",
     }
@@ -159,13 +167,21 @@ def register_google_places(app, destinos: dict):
         place_id = str(request.args.get("place_id") or "").strip()
         if not PLACE_ID_RE.fullmatch(place_id):
             return jsonify({"error": "El identificador del establecimiento no es válido."}), 400
+        url = DETAILS_URL.format(quote(place_id, safe=""))
+        extended = True
         try:
-            payload = _google_request(
-                DETAILS_URL.format(quote(place_id, safe="")), "GET", None, DETAIL_FIELDS
-            )
+            # priceLevel y regularOpeningHours pueden requerir un SKU Enterprise.
+            # Intentamos obtenerlos, pero mantenemos la ficha básica si la clave
+            # de demostración no tiene habilitados esos campos.
+            try:
+                payload = _google_request(url, "GET", None, DETAIL_FIELDS_EXTENDED)
+            except PlacesProviderError:
+                extended = False
+                payload = _google_request(url, "GET", None, DETAIL_FIELDS)
         except PlacesProviderError as exc:
             return jsonify({"error": str(exc)}), exc.status
         item = _normalise(payload)
         if not item:
             return jsonify({"error": "Google Maps no devolvió una ficha válida para este establecimiento."}), 404
+        item["datos_comerciales_disponibles"] = extended and bool(item.get("price_level") or item.get("horarios"))
         return jsonify({"lugar": item, "fuente": "Google Maps", "atribucion": "Google Maps"})
