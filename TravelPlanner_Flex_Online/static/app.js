@@ -555,6 +555,10 @@ async function chooseAction(action,el){let id=el.dataset.id,tab=el.dataset.nav;t
    showModal('Orden sugerido · '+dateES(day.fecha),`<p class="modal-sub">${esc(res.aviso)}</p>${res.orden.length?`<ol>${res.orden.map(x=>`<li style="padding:9px">${esc(x.nombre)}</li>`).join('')}</ol>`:'<div class="empty">Agrega lugares del catálogo a un día para recibir una sugerencia.</div>'}<div class="form-actions"><button class="btn primary" data-action="close">Entendido</button></div>`);return
  }
  if(action==='weather'){
+   if(!state.tripId || !trip()) { toast('Primero selecciona un viaje para consultar su pronóstico.',true); return; }
+   // Obtener el pronóstico del servidor para el viaje seleccionado. Antes se
+   // intentaba renderizar `res` sin haberlo declarado ni solicitado.
+   const res = await api('/api/clima?viaje='+encodeURIComponent(state.tripId));
    showModal('Pronóstico del viaje',`<p class="modal-sub"><strong>${esc(res.ubicacion||trip().destino)}</strong> · ${dateES(trip().fecha_inicio)} al ${dateES(trip().fecha_fin)}<br>${esc(res.nota||'')}</p>${res.clima?`<div class="v43-weather-grid">${res.clima.time.map((day,i)=>`<article class="v43-weather-day"><strong>${dateES(day)}</strong><b>${esc(v4WeatherLabel(res.clima.weather_code[i]))}</b><span>${res.clima.temperature_2m_min[i]??'—'}° a ${res.clima.temperature_2m_max[i]??'—'}°C</span><small>☂ ${res.clima.precipitation_probability_max[i]??'—'}% prob. de lluvia · ${res.clima.precipitation_sum?.[i]??'—'} mm</small><small>Viento máx. ${res.clima.wind_speed_10m_max?.[i]??'—'} km/h</small></article>`).join('')}</div>`:'<div class="callout orange">No hay pronóstico real disponible para las fechas seleccionadas. No se mostrarán datos inventados ni días ajenos al viaje.</div>'}<p class="tiny muted">Fuente: <a href="https://open-meteo.com/en/docs" target="_blank" rel="noopener noreferrer">Open-Meteo ↗</a> · Pronóstico de hasta 16 días.</p><div class="form-actions"><button class="btn primary" data-action="close">Entendido</button></div>`,true);return
  }
  if(action==='export'){
