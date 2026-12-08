@@ -290,3 +290,16 @@ body{background:#f5f8f8}
 
 /* 4.0: manual/automatic choices */
 .v4-choices{display:flex;gap:12px;flex-wrap:wrap;margin-top:18px}.v4-choices .btn{white-space:normal}.v4-info{background:#e7f5f2;color:#205b54;border-radius:12px;padding:14px;margin:12px 0;font-size:.9rem}.v3-cost-line{flex-wrap:wrap}@media(max-width:620px){.v4-choices{display:grid;grid-template-columns:1fr}.v4-choices .btn{width:100%}}
+
+/* TravelPlanner Flex 4.3 · cotizaciones de proveedores y clima */
+.v43-hint{font-size:.82rem;line-height:1.5;color:var(--muted,#607486);background:var(--soft,#f1f6f8);border-radius:12px;padding:11px 13px;margin:12px 0}
+.v43-provider-links{display:flex;flex-wrap:wrap;gap:9px;margin:12px 0}
+.v43-code{white-space:pre-wrap;overflow-wrap:anywhere;background:#102c43;color:#e9f7f7;border-radius:10px;padding:12px;font-size:.82rem}
+.v43-tools-heading{align-items:flex-start;gap:12px;flex-wrap:wrap}
+.v43-tools{display:flex;gap:7px;flex-wrap:wrap}
+.v43-weather-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin:12px 0}
+.v43-weather-day{display:flex;flex-direction:column;gap:7px;padding:13px;border:1px solid var(--line,#dce5e9);border-radius:13px;background:var(--card,#fff)}
+.v43-weather-day strong{color:var(--navy,#102c43)}
+.v43-weather-day b{color:var(--teal-dark,#128b82)}
+.v43-weather-day small{font-size:.76rem;color:var(--muted,#607486)}
+@media(max-width:650px){.v43-tools{width:100%}.v43-tools .btn{flex:1}.v43-weather-grid{grid-template-columns:1fr 1fr}}
