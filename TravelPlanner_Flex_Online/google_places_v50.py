@@ -144,6 +144,46 @@ def _normalise(place: dict) -> dict | None:
     }
 
 
+
+def search_places_for_itinerary(query: str, destination: str, municipality: str = '', center=None, include_price: bool = False, page_size: int = 10):
+    """Busca fichas actuales para el generador; no persiste contenido de Google."""
+    query = str(query or '').strip()[:120]
+    destination = str(destination or '').strip()[:100]
+    municipality = str(municipality or '').strip()[:100]
+    if not query or not destination:
+        return []
+    area = ', '.join(x for x in (municipality, destination, 'México') if x)
+    text_query = f'{query} en {area}'
+    body = {
+        'textQuery': text_query,
+        'pageSize': max(1, min(int(page_size or 10), 20)),
+        'languageCode': 'es',
+        'regionCode': 'MX',
+    }
+    if center and len(center) == 2:
+        try:
+            lat, lon = float(center[0]), float(center[1])
+            if -90 <= lat <= 90 and -180 <= lon <= 180:
+                body['locationBias'] = {'circle': {'center': {'latitude': lat, 'longitude': lon}, 'radius': 12000.0}}
+        except (TypeError, ValueError):
+            pass
+    fields = SEARCH_FIELDS_WITH_PRICE if include_price else SEARCH_FIELDS
+    try:
+        try:
+            payload = _google_request(SEARCH_URL, 'POST', body, fields)
+        except PlacesProviderError:
+            if not include_price:
+                raise
+            payload = _google_request(SEARCH_URL, 'POST', body, SEARCH_FIELDS)
+    except PlacesProviderError:
+        raise
+    results = []
+    for raw in payload.get('places', []) or []:
+        item = _normalise(raw)
+        if item:
+            results.append(item)
+    return results
+
 def register_google_places(app, destinos: dict):
     @app.get("/api/google-places/search")
     def google_places_search():
