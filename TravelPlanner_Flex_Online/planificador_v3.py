@@ -240,6 +240,55 @@ def set_plan_payers(db, tid, traveler_ids, rows):
     return ids
 
 
+def _route_place_key(value):
+    import re, unicodedata
+    text = unicodedata.normalize('NFD', str(value or '').strip().lower())
+    text = ''.join(ch for ch in text if unicodedata.category(ch) != 'Mn')
+    text = re.sub(r'[^a-z0-9, ]+', ' ', text)
+    text = re.sub(r'\s+', ' ', text).strip(' ,')
+    # Treat "Xalapa, Veracruz" and "Xalapa" as the same named place.
+    return text.split(',', 1)[0].strip()
+
+
+def _has_return_transport(items, transports):
+    """Recognize an explicit return ticket or a dated reverse route."""
+    if any(x.get('tipo') == 'boleto_regreso' for x in items):
+        return True
+    return_words = ('regreso', 'vuelta', 'retorno', 'return')
+    for tr in transports:
+        if any(word in str(tr.get(field) or '').lower()
+               for word in return_words for field in ('origen', 'destino')):
+            return True
+    for outbound in transports:
+        out_origin = _route_place_key(outbound.get('origen'))
+        out_destination = _route_place_key(outbound.get('destino'))
+        if not out_origin or not out_destination:
+            continue
+        out_date = str(outbound.get('fecha_hora_salida') or '')[:10]
+        for returning in transports:
+            if returning is outbound:
+                continue
+            ret_origin = _route_place_key(returning.get('origen'))
+            ret_destination = _route_place_key(returning.get('destino'))
+            ret_date = str(returning.get('fecha_hora_salida') or '')[:10]
+            if (ret_origin == out_destination and ret_destination == out_origin
+                    and ret_date and (not out_date or ret_date >= out_date)):
+                return True
+    return False
+
+
+def _ticket_tariff_pending(item, linked=False):
+    """True only for unpriced, non-included, unlinked ticket concepts explicitly marked pending."""
+    if linked or item.get('tipo') not in ('boleto_ida', 'boleto_regreso') or item.get('incluido'):
+        return False
+    try:
+        gross = float(item.get('precio_unitario') or 0) * float(item.get('cantidad') or 1) * int(item.get('personas') or 1)
+    except (TypeError, ValueError):
+        gross = 0
+    note = str(item.get('nota') or '').lower()
+    return gross <= 0 and ('tarifa_pendiente:' in note or 'no se asigno precio automatico' in note or 'no se asignó precio automático' in note)
+
+
 def _stored_estimate_range(detail, total):
     """Lee límites de una estimación guardada; nunca infiere una tarifa real."""
     import json
@@ -301,6 +350,9 @@ def calculated_plan(db, trip_info, rows):
         total=0. if item['incluido'] or linked else gross
         item['total']=total
         item['vinculado']=linked
+        item['tarifa_pendiente']=_ticket_tariff_pending(item, linked=linked)
+        if item['tarifa_pendiente']:
+            alerts.append({'tipo':'tarifa_pendiente','texto':f'{TYPE_LABELS.get(item["tipo"], "Boleto")} · {item["nombre"]} ({item["fecha"]}): tarifa pendiente de verificar. No se incluye en el presupuesto hasta capturar una cotización.'})
         if item['tipo'] in FOOD_TYPES:cat='alimentacion'
         elif item['tipo'] in ('boleto_ida','boleto_regreso'):cat='ida_y_regreso'
         elif item['tipo'] in TRAVEL_TYPES:cat='transporte_local'
@@ -348,8 +400,8 @@ def calculated_plan(db, trip_info, rows):
                 if ah*60+am+int(a['duracion_min'] or 0)>bh*60+bm:
                     alerts.append({'tipo':'horario','texto':f'Actividades encimadas el {day["fecha"]}: {a["nombre"]} y {b["nombre"]}.'})
             except (ValueError,TypeError):pass
-    if not any(x['tipo']=='boleto_regreso' for x in items) and not any('regres' in str(t['origen']).lower() or 'regres' in str(t['destino']).lower() for t in transports):
-        alerts.append({'tipo':'pendiente','texto':'No hay boleto de regreso identificado. Confirma cómo volverás a casa.'})
+    if not _has_return_transport(items, transports):
+        alerts.append({'tipo':'pendiente','texto':'No hay boleto o trayecto de regreso identificado. Se busca un boleto de regreso explícito o un transporte que vuelva del destino al origen en una fecha igual o posterior a la ida.'})
     if not hotels and len(daily)>1:
         alerts.append({'tipo':'pendiente','texto':'No hay hospedaje registrado para las noches del viaje.'})
     amount=round(sum(categories.values()),2)
@@ -495,15 +547,17 @@ def register_planner(app,connect,trip,rows,UserError):
             items=[]
             for it in day['conceptos']:
                 suffix=' (incluido, $0)' if it['incluido'] else ''
-                items.append(((it.get('hora')+' · ' if it.get('hora') else '')+TYPE_LABELS.get(it['tipo'],it['tipo'])+' · '+it['nombre']+(' (registrado en reservación; sin duplicar)' if it.get('vinculado') else '')+suffix,it['total']))
+                pending=bool(it.get('tarifa_pendiente'))
+                desc=((it.get('hora')+' · ' if it.get('hora') else '')+TYPE_LABELS.get(it['tipo'],it['tipo'])+' · '+it['nombre']+(' (registrado en reservación; sin duplicar)' if it.get('vinculado') else '')+suffix+(' · TARIFA PENDIENTE DE VERIFICAR' if pending else ''))
+                items.append((desc,it['total'],pending))
             for a in day['actividades']:
-                items.append(('Actividad: '+str(a.get('hora_inicio') or '')+' · '+a['nombre']+(' · '+str(a.get('lugar') or '') if a.get('lugar') else ''),a['costo_estimado']))
+                items.append(('Actividad: '+str(a.get('hora_inicio') or '')+' · '+a['nombre']+(' · '+str(a.get('lugar') or '') if a.get('lugar') else ''),a['costo_estimado'],False))
             for h in day['hospedajes']:
-                items.append(('Hospedaje: '+h['nombre']+' · '+str(h.get('direccion') or 'Dirección por confirmar')+' · '+h['fecha_entrada']+' a '+h['fecha_salida']+' (estancia total)',h['costo']))
+                items.append(('Hospedaje: '+h['nombre']+' · '+str(h.get('direccion') or 'Dirección por confirmar')+' · '+h['fecha_entrada']+' a '+h['fecha_salida']+' (estancia total)',h['costo'],False))
             for tr in day['transportes']:
-                items.append(('Transporte: '+tr['origen']+' a '+tr['destino']+' · Sale '+str(tr['fecha_hora_salida'])+' · Llega '+str(tr.get('fecha_hora_llegada') or 'por confirmar'),tr['costo']))
+                items.append(('Transporte: '+tr['origen']+' a '+tr['destino']+' · Sale '+str(tr['fecha_hora_salida'])+' · Llega '+str(tr.get('fecha_hora_llegada') or 'por confirmar'),tr['costo'],False))
             if items:
-                rows_pdf=[[Paragraph(safe(desc),styles['TP_Small']),Paragraph(curr(value),styles['TP_Small'])] for desc,value in items]
+                rows_pdf=[[Paragraph(safe(desc),styles['TP_Small']),Paragraph('Por verificar' if pending else curr(value),styles['TP_Small'])] for desc,value,pending in items]
                 rows_pdf.append([Paragraph('<b>Subtotal del día</b>',styles['TP_Small']),Paragraph(f'<b>{curr(day["subtotal"])}</b>',styles['TP_Small'])])
                 table=Table(rows_pdf,colWidths=[12.7*cm,4.6*cm],hAlign='LEFT')
                 table.setStyle(TableStyle([('VALIGN',(0,0),(-1,-1),'TOP'),('LINEBELOW',(0,-1),(-1,-1),0.6,colors.HexColor('#A5C9C4')),
