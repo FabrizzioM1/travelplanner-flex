@@ -445,3 +445,6 @@ body{background:#f5f8f8}
  .v3-cost-line>div:first-child{flex:1 1 100%}
  .v3-planb-inline{min-height:36px}
 }
+
+/* 5.0.9: visible status for tickets with no verified/estimable tariff */
+.v3-pending-price{color:#9a5b08!important;font-size:.82rem;font-weight:800;white-space:nowrap}
