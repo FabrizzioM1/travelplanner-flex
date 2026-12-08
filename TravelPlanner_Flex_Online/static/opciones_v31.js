@@ -4,7 +4,7 @@
 'use strict';
 const TP31 = (() => {
  const GEO = {"Aguascalientes": [21.8853, -102.2916], "Baja California": [32.5149, -117.0382], "Baja California Sur": [22.8905, -109.9167], "Campeche": [19.8301, -90.5349], "Chiapas": [16.7516, -93.1029], "Chihuahua": [28.6353, -106.0889], "Ciudad de México": [19.4326, -99.1332], "Coahuila": [25.4383, -100.9737], "Colima": [19.2452, -103.7241], "Durango": [24.0277, -104.6532], "Estado de México": [19.257, -99.6557], "Guanajuato": [21.019, -101.2574], "Guerrero": [16.8531, -99.8237], "Hidalgo": [20.1011, -98.7591], "Jalisco": [20.6597, -103.3496], "Michoacán": [19.7008, -101.1844], "Morelos": [18.9242, -99.2216], "Nayarit": [21.5042, -104.8946], "Nuevo León": [25.6866, -100.3161], "Oaxaca": [17.0654, -96.7237], "Puebla": [19.0414, -98.2063], "Querétaro": [20.5888, -100.3899], "Quintana Roo": [21.1619, -86.8515], "San Luis Potosí": [22.1565, -100.9855], "Sinaloa": [23.2494, -106.4111], "Sonora": [29.0729, -110.9559], "Tabasco": [17.9895, -92.9475], "Tamaulipas": [23.7369, -99.1411], "Tlaxcala": [19.3139, -98.2404], "Veracruz": [19.1738, -96.1342], "Yucatán": [20.9674, -89.5926], "Zacatecas": [22.7709, -102.5832]};
- const status = {mode:'', options:[], date:'', old:null, kind:'', origin:'', originTripId:null, lastTicketType:'', search:'', replaceId:null, googlePlaces:[]};
+ const status = {mode:'', options:[], date:'', old:null, kind:'', origin:'', originTripId:null, lastTicketType:'', search:'', replaceId:null, googlePlaces:[],googleMealNames:{}};
  const m=n=>money(n);
  const safe=s=>esc(s);
  const midpoint=(lo,hi)=>Math.round(((Number(lo)+Number(hi))/2)/10)*10;
@@ -147,8 +147,10 @@ const TP31 = (() => {
    const places=res.resultados||[];
    if(places.length){
     status.googlePlaces=places;
-    const cards=places.map((p,i)=>`<article class="v50-google-place"><div class="v50-google-place-main"><span class="v50-google-icon">🍽</span><div class="v50-google-place-copy"><strong>${safe(p.nombre)}</strong><small>${safe(p.tipo||'Establecimiento')}</small><p>${safe(p.direccion||'Dirección no disponible')}</p></div></div><div class="v50-google-place-actions"><a href="${safe(p.google_maps_url)}" target="_blank" rel="noopener noreferrer">Ver en Google Maps ↗</a><button type="button" class="btn primary sm" data-action="v31-google-add" data-index="${i}">+ Agregar a mi itinerario</button></div></article>`).join('');
-    showModal('Restaurantes encontrados en Google Maps',`<p class="modal-sub">${places.length} resultados para ${safe(t().destino)}. Selecciona uno para agregarlo al día actual.</p><div class="v50-google-results">${cards}</div><div class="v50-google-attribution" translate="no">Google Maps</div><p class="v50-google-disclosure">${safe(res.aviso||'Resultados proporcionados por Google Maps.')}</p><p class="v50-google-disclosure"><a href="https://support.google.com/local-listings/answer/9851099" target="_blank" rel="noopener noreferrer">Cómo Google obtiene y utiliza la información de las fichas ↗</a></p><div class="form-actions"><button type="button" class="btn outline" data-action="v31-back">Volver</button><button type="button" class="btn soft" data-action="v31-osm-fallback">Ver alternativa OpenStreetMap</button></div>`,true);
+    const targetType=['desayuno','comida','cena'].includes(status.kind)?status.kind:'comida';
+    const targetLabel={desayuno:'desayuno',comida:'comida',cena:'cena'}[targetType];
+    const cards=places.map((p,i)=>`<article class="v50-google-place"><div class="v50-google-place-main"><span class="v50-google-icon">🍽</span><div class="v50-google-place-copy"><strong>${safe(p.nombre)}</strong><small>${safe(p.tipo||'Establecimiento')}</small><p>${safe(p.direccion||'Dirección no disponible')}</p></div></div><div class="v50-google-place-actions"><a href="${safe(p.google_maps_url)}" target="_blank" rel="noopener noreferrer">Ver en Google Maps ↗</a><button type="button" class="btn primary sm" data-action="v31-google-add" data-index="${i}">+ Usar para ${targetLabel}</button></div></article>`).join('');
+    showModal('Restaurantes para tu '+targetLabel,`<p class="modal-sub">${places.length} resultados para ${safe(t().destino)}. Al seleccionar uno, reemplazará el espacio de ${targetLabel} del día actual; no se agregará como actividad.</p><div class="v50-google-results">${cards}</div><div class="v50-google-attribution" translate="no">Google Maps</div><p class="v50-google-disclosure">${safe(res.aviso||'Resultados proporcionados por Google Maps.')}</p><p class="v50-google-disclosure">Google Places no garantiza precios de menú. Después podrás capturar el precio por persona al editar la comida.</p><p class="v50-google-disclosure"><a href="https://support.google.com/local-listings/answer/9851099" target="_blank" rel="noopener noreferrer">Cómo Google obtiene y utiliza la información de las fichas ↗</a></p><div class="form-actions"><button type="button" class="btn outline" data-action="v31-back">Volver</button><button type="button" class="btn soft" data-action="v31-osm-fallback">Ver alternativa OpenStreetMap</button></div>`,true);
     return;
    }
    await osmRestaurantsFallback('Google Maps no devolvió resultados para este destino.');
@@ -172,19 +174,40 @@ const TP31 = (() => {
  async function addGoogleRestaurant(index){
   const place=status.googlePlaces[Number(index)];
   const day=v3Day();
+  const type=['desayuno','comida','cena'].includes(status.kind)?status.kind:'comida';
+  const labels={desayuno:'Desayuno',comida:'Comida',cena:'Cena'};
+  const defaultPrices={desayuno:100,comida:180,cena:140};
   if(!place||!place.id)throw Error('El establecimiento seleccionado ya no está disponible. Vuelve a buscarlo.');
-  if(!day?.id_itinerario)throw Error('Primero crea o selecciona un día del itinerario.');
-  await api('/api/actividad',{method:'POST',body:{
-   id_itinerario:day.id_itinerario,
-   nombre:'Restaurante guardado desde Google Maps',
-   hora_inicio:'14:00',duracion_min:90,
-   lugar:'google_place_id:'+place.id,
-   costo_estimado:0,categoria:'Gastronomía',estado:'planeada'
-  }});
+  if(!day)throw Error('Primero crea o selecciona un día del itinerario.');
+  const meal=(status.old&&status.old.tipo===type)?status.old:(day.conceptos||[]).find(x=>x.tipo===type);
+  if(!meal)throw Error('No encontramos el espacio de '+labels[type].toLowerCase()+' en este día. Actualiza el itinerario e inténtalo de nuevo.');
+  const isDefault=Boolean(meal.automatico)
+    && meal.nombre===labels[type]
+    && Number(meal.precio_unitario)===defaultPrices[type]
+    && Number(meal.cantidad)===1
+    && Number(meal.personas)===Number(trip()?.num_viajeros||1)
+    && !meal.hora
+    && String(meal.nota||'')==='Referencia editable por persona, NO precio verificado.';
+  if(!isDefault&&!confirm('Esto sustituirá la comida guardada actualmente en el espacio de '+labels[type].toLowerCase()+'. ¿Quieres continuar?'))return;
+  const defaultTime={desayuno:'08:30',comida:'14:00',cena:'20:00'}[type];
+  status.googleMealNames[place.id]=place.nombre; // Solo memoria de la sesión; el nombre se vuelve a consultar a Google tras recargar.
+  const body={
+   tipo:type,
+   fecha:meal.fecha||day.fecha,
+   nombre:'Restaurante seleccionado en Google Maps',
+   hora:meal.hora||defaultTime,
+   precio_unitario:0,
+   cantidad:1,
+   personas:Number(trip()?.num_viajeros||1),
+   incluido:0,
+   nota:`Google Place ID: ${place.id}. Fuente: Google Maps. Precio del menú pendiente de confirmar; captura el precio real por persona al editar esta comida.`
+  };
+  await api(`/api/viajes/${state.tripId}/plan/conceptos/${meal.id_concepto}`,{method:'PUT',body});
   status.googlePlaces=[];
+  status.old=null;
   closeModal();
   await v3Refresh();
-  toast('Restaurante agregado al día actual. El precio del menú queda pendiente de confirmar.');
+  toast(labels[type]+' reemplazado por el restaurante seleccionado. Captura el precio del menú para completar el presupuesto.');
  }
  async function showGoogleRestaurantDetails(placeId){
   const result=await api('/api/google-places/details?place_id='+encodeURIComponent(placeId));
@@ -282,6 +305,12 @@ const TP31 = (() => {
   }
   if(action==='v31-pick')return pick(el.dataset.id);
   if(action==='v31-replace-hotel')return hotels(Number(el.dataset.id));
+  if(action==='v31-open-meal-search'){
+    const meal=(v3Day()?.conceptos||[]).find(x=>x.id_concepto===Number(el.dataset.id));
+    if(!meal||!['desayuno','comida','cena'].includes(meal.tipo))throw Error('No encontramos esa comida en el día actual.');
+    meals(meal);
+    return;
+  }
   if(action==='v31-restaurants')return await nearbyRestaurants();
   if(action==='v31-osm-fallback')return await osmRestaurantsFallback('Alternativa de búsqueda solicitada.');
   if(action==='v31-google-add')return await addGoogleRestaurant(el.dataset.index);
