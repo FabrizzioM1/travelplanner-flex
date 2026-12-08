@@ -428,3 +428,20 @@ body{background:#f5f8f8}
  .activity-row-actions{width:100%;justify-content:flex-start!important;padding-left:0}
  .activity-row-actions .activity-planb-inline{min-height:40px}
 }
+
+/* TravelPlanner Flex 5.0.8: Plan B visible en la fila real de actividades */
+.v3-planb-inline{
+ display:inline-flex!important;align-items:center;justify-content:center;
+ width:auto!important;min-width:76px;height:32px;padding:0 10px!important;
+ border-radius:18px!important;border:1px solid #8bd4c8!important;
+ background:#e2f6f2!important;color:#075f5b!important;
+ font-size:11px!important;font-weight:800!important;white-space:nowrap!important;
+ cursor:pointer;flex-shrink:0!important;visibility:visible!important;opacity:1!important;
+}
+.v3-planb-inline:hover{background:#c9eee7!important;border-color:#48b9a9!important}
+.v3-cost-line{flex-wrap:nowrap}
+@media(max-width:620px){
+ .v3-cost-line{flex-wrap:wrap;gap:8px}
+ .v3-cost-line>div:first-child{flex:1 1 100%}
+ .v3-planb-inline{min-height:36px}
+}
