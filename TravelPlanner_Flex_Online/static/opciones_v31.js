@@ -16,6 +16,10 @@ const TP31 = (() => {
  const selectDay=val=>v3DaySelect(val||v3Day()?.fecha);
  const subtitle='<div class="v31-disclaimer">Rangos de referencia para presupuestar en MXN; no son tarifas en vivo ni garantizan disponibilidad. Revisa precios finales, equipaje, impuestos, coberturas y horarios antes de contratar.</div>';
  const homeButton='<button class="btn outline" type="button" data-action="v31-back">← Cambiar opciones</button>';
+ const mealTimes={desayuno:'08:30',comida:'14:00',cena:'20:00'};
+ const googlePriceEstimate=()=>({min:200,max:300,source:'rango de referencia indicado para el proyecto'});
+ const priceLevelLabel=level=>({PRICE_LEVEL_FREE:'Gratuito',PRICE_LEVEL_INEXPENSIVE:'Económico',PRICE_LEVEL_MODERATE:'Moderado',PRICE_LEVEL_EXPENSIVE:'Elevado',PRICE_LEVEL_VERY_EXPENSIVE:'Muy elevado'}[level]||'No informado');
+ const googleEstimateHtml=(range)=>`<div class="v50-google-estimate"><strong>Presupuesto estimado: ${m(range.min)}–${m(range.max)} MXN por persona</strong><small>Se utilizará el punto medio (${m(Math.round((range.min+range.max)/2))}) para calcular el presupuesto. Es una referencia editable, no una tarifa oficial.</small></div>`;
  const card=o=>`<article class="v31-choice"><div class="v31-choice-main"><span class="v31-emoji">${safe(o.icon||'✦')}</span><div class="v31-grow"><strong>${safe(o.name)}</strong><small>${safe(o.desc||'')}</small>${o.url?`<a href="${safe(o.url)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">Comprobar proveedor o ubicación ↗</a>`:''}</div></div><div class="v31-choice-footer"><span><strong>${m(o.lo)}–${m(o.hi)}</strong><small>${safe(o.unit||'referencia por persona')}</small></span><button class="btn primary" data-action="v31-pick" data-id="${o.idx}">Elegir →</button></div></article>`;
  function show(title,options, mode, description='') {
   status.options=options.map((o,i)=>({...o,idx:i}));status.mode=mode;
@@ -149,8 +153,8 @@ const TP31 = (() => {
     status.googlePlaces=places;
     const targetType=['desayuno','comida','cena'].includes(status.kind)?status.kind:'comida';
     const targetLabel={desayuno:'desayuno',comida:'comida',cena:'cena'}[targetType];
-    const cards=places.map((p,i)=>`<article class="v50-google-place"><div class="v50-google-place-main"><span class="v50-google-icon">🍽</span><div class="v50-google-place-copy"><strong>${safe(p.nombre)}</strong><small>${safe(p.tipo||'Establecimiento')}</small><p>${safe(p.direccion||'Dirección no disponible')}</p></div></div><div class="v50-google-place-actions"><a href="${safe(p.google_maps_url)}" target="_blank" rel="noopener noreferrer">Ver en Google Maps ↗</a><button type="button" class="btn primary sm" data-action="v31-google-add" data-index="${i}">+ Usar para ${targetLabel}</button></div></article>`).join('');
-    showModal('Restaurantes para tu '+targetLabel,`<p class="modal-sub">${places.length} resultados para ${safe(t().destino)}. Al seleccionar uno, reemplazará el espacio de ${targetLabel} del día actual; no se agregará como actividad.</p><div class="v50-google-results">${cards}</div><div class="v50-google-attribution" translate="no">Google Maps</div><p class="v50-google-disclosure">${safe(res.aviso||'Resultados proporcionados por Google Maps.')}</p><p class="v50-google-disclosure">Google Places no garantiza precios de menú. Después podrás capturar el precio por persona al editar la comida.</p><p class="v50-google-disclosure"><a href="https://support.google.com/local-listings/answer/9851099" target="_blank" rel="noopener noreferrer">Cómo Google obtiene y utiliza la información de las fichas ↗</a></p><div class="form-actions"><button type="button" class="btn outline" data-action="v31-back">Volver</button><button type="button" class="btn soft" data-action="v31-osm-fallback">Ver alternativa OpenStreetMap</button></div>`,true);
+    const cards=places.map((p,i)=>`<article class="v50-google-place"><div class="v50-google-place-main"><span class="v50-google-icon">🍽</span><div class="v50-google-place-copy"><strong>${safe(p.nombre)}</strong><small>${safe(p.tipo||'Establecimiento')}</small><p>${safe(p.direccion||'Dirección no disponible')}</p></div></div><div class="v50-google-place-estimate">Rango inicial de presupuesto: <strong>$200–$300 MXN por persona</strong></div><div class="v50-google-place-actions"><a href="${safe(p.google_maps_url)}" target="_blank" rel="noopener noreferrer">Ver en Google Maps ↗</a><button type="button" class="btn primary sm" data-action="v31-google-add" data-index="${i}">+ Usar para ${targetLabel}</button></div></article>`).join('');
+    showModal('Restaurantes para tu '+targetLabel,`<p class="modal-sub">${places.length} resultados para ${safe(t().destino)}. Al seleccionar uno, reemplazará el espacio de ${targetLabel} del día actual; no se agregará como actividad.</p><div class="v50-google-results">${cards}</div><div class="v50-google-attribution" translate="no">Google Maps</div><p class="v50-google-disclosure">${safe(res.aviso||'Resultados proporcionados por Google Maps.')}</p><p class="v50-google-disclosure">TravelPlanner Flex usará el rango de referencia que indicaste: $200–$300 MXN por persona, con $250 como punto medio editable. No es una tarifa oficial de Google ni del restaurante.</p><p class="v50-google-disclosure"><a href="https://support.google.com/local-listings/answer/9851099" target="_blank" rel="noopener noreferrer">Cómo Google obtiene y utiliza la información de las fichas ↗</a></p><div class="form-actions"><button type="button" class="btn outline" data-action="v31-back">Volver</button><button type="button" class="btn soft" data-action="v31-osm-fallback">Ver alternativa OpenStreetMap</button></div>`,true);
     return;
    }
    await osmRestaurantsFallback('Google Maps no devolvió resultados para este destino.');
@@ -176,11 +180,11 @@ const TP31 = (() => {
   const day=v3Day();
   const type=['desayuno','comida','cena'].includes(status.kind)?status.kind:'comida';
   const labels={desayuno:'Desayuno',comida:'Comida',cena:'Cena'};
-  const defaultPrices={desayuno:100,comida:180,cena:140};
   if(!place||!place.id)throw Error('El establecimiento seleccionado ya no está disponible. Vuelve a buscarlo.');
   if(!day)throw Error('Primero crea o selecciona un día del itinerario.');
   const meal=(status.old&&status.old.tipo===type)?status.old:(day.conceptos||[]).find(x=>x.tipo===type);
   if(!meal)throw Error('No encontramos el espacio de '+labels[type].toLowerCase()+' en este día. Actualiza el itinerario e inténtalo de nuevo.');
+  const defaultPrices={desayuno:100,comida:180,cena:140};
   const isDefault=Boolean(meal.automatico)
     && meal.nombre===labels[type]
     && Number(meal.precio_unitario)===defaultPrices[type]
@@ -189,31 +193,43 @@ const TP31 = (() => {
     && !meal.hora
     && String(meal.nota||'')==='Referencia editable por persona, NO precio verificado.';
   if(!isDefault&&!confirm('Esto sustituirá la comida guardada actualmente en el espacio de '+labels[type].toLowerCase()+'. ¿Quieres continuar?'))return;
-  const defaultTime={desayuno:'08:30',comida:'14:00',cena:'20:00'}[type];
-  status.googleMealNames[place.id]=place.nombre; // Solo memoria de la sesión; el nombre se vuelve a consultar a Google tras recargar.
+
+  // Consultamos la ficha en el momento de seleccionar. Google Places API expone
+  // priceLevel (categoría cualitativa), no garantiza un rango monetario exacto.
+  let details=null;
+  try{const result=await api('/api/google-places/details?place_id='+encodeURIComponent(place.id));details=result.lugar||null;}catch(_){details=null;}
+  const range=googlePriceEstimate(details?.price_level||'');
+  const estimate=Math.round((range.min+range.max)/2);
+  const defaultTime=mealTimes[type];
+  status.googleMealNames[place.id]=place.nombre;
+  const sourceLabel='Rango de referencia indicado para el proyecto y editable por el usuario';
   const body={
    tipo:type,
    fecha:meal.fecha||day.fecha,
    nombre:'Restaurante seleccionado en Google Maps',
    hora:meal.hora||defaultTime,
-   precio_unitario:0,
+   precio_unitario:estimate,
    cantidad:1,
    personas:Number(trip()?.num_viajeros||1),
    incluido:0,
-   nota:`Google Place ID: ${place.id}. Fuente: Google Maps. Precio del menú pendiente de confirmar; captura el precio real por persona al editar esta comida.`
+   nota:(`Google Place ID: ${place.id}. Rango estimado TP Flex: ${range.min}-${range.max} MXN por persona; se usa punto medio ${estimate} MXN. ${sourceLabel}. Estimación editable, no tarifa oficial.`).slice(0,350)
   };
   await api(`/api/viajes/${state.tripId}/plan/conceptos/${meal.id_concepto}`,{method:'PUT',body});
   status.googlePlaces=[];
   status.old=null;
   closeModal();
   await v3Refresh();
-  toast(labels[type]+' reemplazado por el restaurante seleccionado. Captura el precio del menú para completar el presupuesto.');
+  toast(labels[type]+' reemplazado. Horario '+(meal.hora||defaultTime)+' · presupuesto estimado '+m(estimate)+' por persona.');
  }
  async function showGoogleRestaurantDetails(placeId){
   const result=await api('/api/google-places/details?place_id='+encodeURIComponent(placeId));
   const p=result.lugar;
-  showModal('Ficha del restaurante',`<div class="v50-google-detail"><span class="v50-google-icon">🍽</span><h3>${safe(p.nombre)}</h3><p>${safe(p.tipo||'Establecimiento')}</p><p>${safe(p.direccion||'Dirección no disponible')}</p><a class="btn primary" href="${safe(p.google_maps_url)}" target="_blank" rel="noopener noreferrer">Abrir en Google Maps ↗</a><div class="v50-google-attribution" translate="no">Google Maps</div></div><p class="v50-google-disclosure">El precio del menú y la disponibilidad de mesas deben confirmarse directamente con el establecimiento.</p>`,true);
+  const range=googlePriceEstimate();
+  const hours=(p.horarios||[]).length?`<div class="v50-google-hours"><strong>Horarios habituales publicados</strong>${p.horarios.map(x=>`<small>${safe(x)}</small>`).join('')}</div>`:'<p class="v50-google-disclosure">Google no proporcionó horarios habituales para esta ficha.</p>';
+  const level=p.price_level?`<p>Nivel de precio de Google: <strong>${safe(priceLevelLabel(p.price_level))}</strong></p>`:'<p>Nivel de precio de Google: no disponible con la clave actual.</p>';
+  showModal('Ficha del restaurante',`<div class="v50-google-detail"><span class="v50-google-icon">🍽</span><h3>${safe(p.nombre)}</h3><p>${safe(p.tipo||'Establecimiento')}</p><p>${safe(p.direccion||'Dirección no disponible')}</p>${level}${googleEstimateHtml(range)}${hours}<a class="btn primary" href="${safe(p.google_maps_url)}" target="_blank" rel="noopener noreferrer">Abrir en Google Maps ↗</a><div class="v50-google-attribution" translate="no">Google Maps</div></div><p class="v50-google-disclosure">El rango numérico es una estimación editable de TravelPlanner Flex. Google Places API puede devolver un nivel de precio, pero no garantiza un rango monetario exacto.</p>`,true);
  }
+
 
  function activities(placeId=null){
   status.kind='actividad';status.old=null;
