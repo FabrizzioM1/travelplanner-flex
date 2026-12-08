@@ -357,3 +357,8 @@ body{background:#f5f8f8}
 .v502-timeline-item.has-overlap .v502-timeline-dot{background:#fff1dd}
 .v3-meal-content strong[data-google-place-name]{overflow-wrap:anywhere}
 @media(max-width:560px){.v502-timeline{padding:6px 9px}.v502-timeline-item{grid-template-columns:51px 25px minmax(0,1fr);gap:7px}.v502-timeline-item:not(:last-child):after{left:63px}.v502-timeline-time{font-size:11px}.v502-timeline-dot{width:24px;height:24px}}
+
+/* TravelPlanner Flex 5.0.3 — rangos de precio reales devueltos por Google Places */
+.v50-google-place-estimate.is-unavailable{background:#f4f6f8;color:#586675;border:1px dashed #c9d2da}
+.v50-google-place-estimate small,.v3-google-price-live{display:block;font-size:.78rem;color:#64748b;margin-top:4px}
+.v3-google-price-live{font-weight:500}
